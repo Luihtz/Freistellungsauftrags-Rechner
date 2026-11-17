@@ -1,17 +1,15 @@
 # ETF Freistellungsauftragsrechner
 
-Eine kleine App, erstellt von zwei Studenten an einem Abend, zur optimalen Ausnutzung des Freistellungsauftrags aus einer Trade-Republic-Transaktions-CSV. 
-In Trade Republic kann die .csv direkt heruntergeladen werden. Alternativ kann eine manuelle csv-Datei erstellt werden. 
+Eine kleine App, erstellt von zwei Studenten an einem Abend, zur optimalen Ausnutzung des Freistellungsauftrags mit Rebalancing-Optionen aus einer Trade-Republic-Transaktions-CSV. 
+
 
 ## Funktionen
 
 - Import einer Trade-Republic-Transaktionsdatei im CSV-Format
 - Filterung der Transaktionen nach einer eingegebenen ISIN bzw. einem Symbol
-- Berechnung des verbleibenden ETF-Bestands
-- Berechnung der gesamten Anschaffungskosten und des durchschnittlichen Kaufpreises
-- Berechnung von Verkaufswert und aktuellem Gewinn auf Basis des eingegebenen Kurses
+- Berechnung des verbleibenden ETF-Bestands, der gesamten Anschaffungskosten und des durchschnittlichen Kaufpreises
 - Schätzung der zu verkaufenden Anteile zur Nutzung des verbleibenden Freistellungsauftrags
-- Anzeige der verbleibenden Kauf-Lots zur Nachvollziehbarkeit der FIFO-Berechnung
+- Rebalancing Optionen mit Nutzung des verbleibenden Freistellungsauftrags
 
 ## Voraussetzungen
 
@@ -77,9 +75,11 @@ Der aktuelle Verkaufswert wird als Bestand multipliziert mit dem eingegebenen ak
 
 ### Freistellungsauftrag
 
-Für die Schätzung des erforderlichen Verkaufs verwendet der Code standardmäßig eine Teilfreistellung von **30 %**. Er leitet daraus den benötigten Gewinn vor Teilfreistellung ab und ermittelt unter Verwendung der FIFO-Reihenfolge, wie viele Anteile dafür verkauft werden müssten.
+Es wird eine Teilfreistellung, welcher manuell ausgewählt werden kann, beim Verkauf der Anteile berücksichtigt.
 
-Die Berechnung ist lediglich eine Schätzung. Also Benutzung auf eigene Gefahr.
+### Rebalancing-Optionen
+
+Das Rebalancing erfolgt dem Prinzip des Verkaufs bis zum optimalen Zielgewicht und dem anschließenden Verkaufs/Kaufs weiterer Anteile bis zum Ausnutzen des Freistellungsauftrags.
 
 ## Hinweise und Einschränkungen
 
