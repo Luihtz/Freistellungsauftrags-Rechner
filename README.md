@@ -100,13 +100,7 @@ Die Vorabpauschale eines Jahres gilt erst am ersten Werktag des Folgejahres als 
 
 **Welche Kurse?** Maßgeblich sind der erste und der letzte Rücknahmepreis (NAV) des Jahres in Euro. Bei Fonds in Fremdwährung wird mit dem EZB-Kurs des jeweiligen Tages umgerechnet. Wurde der Fonds erst im Lauf des Jahres aufgelegt, zählt der erste verfügbare Kurs.
 
-**Zum Ausprobieren:** Mit `testdata.csv`, dem Kurs 172,74 €, 500 € Freistellungsauftrag, 1 € Gebühr und den folgenden erfundenen Kursen sind 60,65 Anteile zu verkaufen. Ohne Vorabpauschale wären es 32,60.
-
-| Jahr | Erster Kurs | Letzter Kurs |
-|---|---|---|
-| 2023 | 140 € | 152 € |
-| 2024 | 152 € | 165 € |
-| 2025 | 165 € | 170 € |
+**Zum Ausprobieren:** Mit testdata.json ist eine Datei angehängt, die direkt als Test genutzt werden kann. Dort sind bereits alle Einstellungen gespeichert. Alternativ kann testdata.csv genutzt und die Daten für die Vorabpauschale, Freistellungsauftrag und aktueller Kurs manuell eingegeben werden.
 
 ### Freistellungsauftrag
 
