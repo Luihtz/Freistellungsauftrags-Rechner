@@ -1,0 +1,115 @@
+{
+  "format": "freistellungsauftragsrechner",
+  "version": 2,
+  "inputs": {
+    "teilfreistellung": "Aktienfonds ≥ 51%",
+    "sale_fee": 1.0,
+    "sale_year": 2026,
+    "rebalancing": false,
+    "asset": "XXTESTWELT06",
+    "current_price_XXTESTWELT06": 112.0,
+    "freistellungsauftrag": 840.0,
+    "first_price_XXTESTWELT06_2023": 80.0,
+    "last_price_XXTESTWELT06_2023": 96.0,
+    "distributions_XXTESTWELT06_2023": 0.0,
+    "basiszins_XXTESTWELT06_2023": 2.55,
+    "first_price_XXTESTWELT06_2024": 98.0,
+    "last_price_XXTESTWELT06_2024": 99.4,
+    "distributions_XXTESTWELT06_2024": 0.0,
+    "basiszins_XXTESTWELT06_2024": 2.29,
+    "first_price_XXTESTWELT06_2025": 100.0,
+    "last_price_XXTESTWELT06_2025": 103.0,
+    "distributions_XXTESTWELT06_2025": 0.0,
+    "basiszins_XXTESTWELT06_2025": 2.53,
+    "first_price_XXTESTWELT06_2026": 102.5,
+    "last_price_XXTESTWELT06_2026": 112.0,
+    "distributions_XXTESTWELT06_2026": 0.0,
+    "basiszins_XXTESTWELT06_2026": 3.2,
+    "current_price_XXTESTDIVI06": 58.0,
+    "first_price_XXTESTDIVI06_2024": 50.0,
+    "last_price_XXTESTDIVI06_2024": 54.0,
+    "distributions_XXTESTDIVI06_2024": 0.5,
+    "basiszins_XXTESTDIVI06_2024": 2.29,
+    "first_price_XXTESTDIVI06_2025": 54.0,
+    "last_price_XXTESTDIVI06_2025": 59.0,
+    "distributions_XXTESTDIVI06_2025": 1.2,
+    "basiszins_XXTESTDIVI06_2025": 2.53,
+    "first_price_XXTESTDIVI06_2026": 60.0,
+    "last_price_XXTESTDIVI06_2026": 58.0,
+    "distributions_XXTESTDIVI06_2026": 1.3,
+    "basiszins_XXTESTDIVI06_2026": 3.2,
+    "anzahl_etfs": 2,
+    "isin_0": "XXTESTWELT06",
+    "wert_0": 112.0,
+    "gewicht_0": 70.0,
+    "isin_1": "XXTESTDIVI06",
+    "wert_1": 58.0,
+    "gewicht_1": 30.0
+  },
+  "transactions": [
+    {
+      "type": "BUY",
+      "symbol": "XXTESTWELT06",
+      "shares": 25.0,
+      "price": 68.0,
+      "date": "2022-07-01",
+      "name": "Testfonds Welt (Acc)"
+    },
+    {
+      "type": "BUY",
+      "symbol": "XXTESTWELT06",
+      "shares": 20.0,
+      "price": 86.0,
+      "date": "2023-07-03",
+      "name": "Testfonds Welt (Acc)"
+    },
+    {
+      "type": "BUY",
+      "symbol": "XXTESTDIVI06",
+      "shares": 20.0,
+      "price": 50.0,
+      "date": "2024-01-15",
+      "name": "Testfonds Dividende (Dist)"
+    },
+    {
+      "type": "SELL",
+      "symbol": "XXTESTWELT06",
+      "shares": -10.0,
+      "price": 98.5,
+      "date": "2024-03-15",
+      "name": "Testfonds Welt (Acc)"
+    },
+    {
+      "type": "BUY",
+      "symbol": "XXTESTWELT06",
+      "shares": 20.0,
+      "price": 98.0,
+      "date": "2024-04-02",
+      "name": "Testfonds Welt (Acc)"
+    },
+    {
+      "type": "BUY",
+      "symbol": "XXTESTWELT06",
+      "shares": 30.0,
+      "price": 101.78,
+      "date": "2025-07-01",
+      "name": "Testfonds Welt (Acc)"
+    },
+    {
+      "type": "BUY",
+      "symbol": "XXTESTDIVI06",
+      "shares": 10.0,
+      "price": 55.0,
+      "date": "2025-07-01",
+      "name": "Testfonds Dividende (Dist)"
+    },
+    {
+      "type": "BUY",
+      "symbol": "XXTESTDIVI06",
+      "shares": 10.0,
+      "price": 62.0,
+      "date": "2026-03-02",
+      "name": "Testfonds Dividende (Dist)"
+    }
+  ]
+}
