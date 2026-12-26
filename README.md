@@ -1,21 +1,25 @@
 # ETF Freistellungsauftragsrechner
 
-Eine kleine App, erstellt von zwei Studenten an einem Abend, zur optimalen Ausnutzung des Freistellungsauftrags mit Rebalancing-Optionen aus einer Trade-Republic-Transaktions-CSV. 
+Eine kleine App zur optimalen Ausnutzung des Freistellungsauftrags mit Rebalancing-Optionen mit Berücksichtigung der Vorabpauschale aus einer Trade-Republic-Transaktions-CSV. 
 
 
 ## Funktionen
 
 - Import einer Trade-Republic-Transaktionsdatei im CSV-Format
-- Filterung der Transaktionen nach einer eingegebenen ISIN bzw. einem Symbol
+- Auswahl des Fonds aus einer Liste aller Fonds in der Datei
 - Berechnung des verbleibenden ETF-Bestands, der gesamten Anschaffungskosten und des durchschnittlichen Kaufpreises
 - Schätzung der zu verkaufenden Anteile zur Nutzung des verbleibenden Freistellungsauftrags
+- Abzug der Vorabpauschalen vom steuerpflichtigen Gewinn, damit sie nicht doppelt besteuert werden
+- Abzug der Gebühr, die dein Broker beim Verkauf berechnet
+- Rechenweg des Verkaufs Schritt für Schritt, zum Vergleich mit der Abrechnung deines Brokers
 - Rebalancing Optionen mit Nutzung des verbleibenden Freistellungsauftrags
+- Export aller Eingaben und Transaktionen in eine Datei, die sich später wieder importieren lässt
 
 ## Voraussetzungen
 
 - Python 3.9 oder neuer (empfohlen)
 - `pandas`
-- `streamlit`
+- `streamlit` (getestet mit 1.36 bis 1.69)
 - Eine passende Trade-Republic-Transaktions-CSV (eine Beispieldatei ist angehängt)
 
 ## Installation
@@ -40,11 +44,18 @@ Streamlit öffnet die Anwendung normalerweise im Browser. Falls nicht, zeigt das
 
 ## Verwendung
 
-1. **Transaktions-CSV hochladen:** Wähle in der Anwendung deine Trade-Republic-Transaktionsdatei aus.
-2. **Aktuellen Kurs eingeben:** Trage den aktuellen Kurs eines ETF-Anteils in Euro ein.
-3. **Verbleibenden Freistellungsauftrag eingeben:** Gib den Betrag in Euro ein, der noch genutzt werden soll.
-4. **ISIN eingeben:** Trage die ISIN ein, nach der die Transaktionen gefiltert werden sollen. 
-5. **Ergebnisse prüfen:** Die Anwendung zeigt die gefilterten Transaktionen, den aktuellen Bestand, die Anschaffungskosten, den durchschnittlichen Kaufpreis, den aktuellen Gewinn und eine Schätzung der für den Freistellungsauftrag zu verkaufenden Anteile an.
+Links stehen deine Daten und die Einstellungen, rechts davon die Eingaben für den Verkauf und direkt darunter das Ergebnis.
+
+1. **Daten laden:** Lade links unter „Daten“ deine Transaktions-CSV von Trade Republic hoch. Hast du deine Daten schon einmal exportiert, lade im selben Feld die JSON-Datei.
+2. **Einstellungen prüfen:** Wähle links die Teilfreistellung, die Gebühr je Verkauf und das Jahr des Verkaufs. Voreingestellt ist 1 € Gebühr, wie bei Trade Republic. Vom Jahr hängt ab, welche Vorabpauschalen schon abgezogen werden dürfen.
+3. **Fonds wählen:** Die Liste enthält alle Fonds aus der Datei.
+4. **Aktuellen Kurs und verbleibenden Freistellungsauftrag eingeben:** Den Kurs merkt sich die Anwendung für jeden Fonds einzeln.
+5. **Fondsdaten eintragen:** Der Bereich unter den Eingaben ist aufgeklappt, wenn dort noch etwas fehlt.
+   - Trage für jedes angezeigte Jahr den ersten und letzten Kurs des Fonds ein, bei ausschüttenden Fonds auch die Ausschüttungen je Anteil. Der Basiszins ist vorbelegt.
+6. **Ergebnis ablesen:** Der Verkaufsvorschlag nennt die Zahl der Anteile und zeigt, wie viel vom Freistellungsauftrag er nutzt. Daneben steht der Rechenweg. Darunter folgen deine aktuelle Position und ihr gesamter Gewinn. Fehlt noch eine Eingabe, steht dort, welche.
+7. **Details ansehen:** Unten auf der Seite gibt es drei Reiter. „Kauf-Lots“ zeigt auch, welche Anteile verkauft werden, „Vorabpauschale“ die Beträge je Jahr und „Transaktionen“ alle Buchungen des Fonds.
+8. **Rebalancing:** Schalte oben von „Verkauf eines Fonds“ auf „Rebalancing“ um, wenn du mehrere ETFs auf ein Zielgewicht bringen willst.
+9. **Daten exportieren:** „Alle Daten exportieren“ speichert links alle Eingaben und Transaktionen in einer Datei, die du beim nächsten Mal wieder laden kannst.
 
 ## Erwartete CSV-Spalten
 
@@ -53,11 +64,13 @@ Die Anwendung erwartet in der CSV mindestens die folgenden Spaltennamen:
 | Spalte | Verwendung |
 |---|---|
 | `type` | Transaktionstyp, z. B. `BUY`, `MERGER` oder `SELL` |
-| `symbol` | Symbol bzw. ISIN, anhand derer gefiltert wird |
+| `symbol` | ISIN bzw. Symbol des Fonds |
 | `shares` | Anzahl der Anteile |
-| `price` | Preis je Anteil |
+| `price` | Preis je Anteil. Bei einem `MERGER` fehlt er, du trägst ihn in der Anwendung ein. |
+| `date` (optional) | Datum im Format `JJJJ-MM-TT`. Nur damit kann die Vorabpauschale berechnet werden. |
+| `name` (optional) | Name des Fonds für die Auswahlliste. Ohne die Spalte steht dort nur die ISIN. |
 
-Die Spaltennamen müssen so vorhanden sein, wie sie im Code angegeben sind. Zusätzliche Spalten werden beim Einlesen nicht weiterverwendet. Die Anwendung setzt außerdem voraus, dass die Werte in `shares` und `price` numerisch eingelesen werden können.
+Die Spaltennamen müssen so vorhanden sein, wie sie im Code angegeben sind. Mit der Spalte `date` sortiert die Anwendung die Transaktionen selbst nach Datum, ohne sie zählt die Reihenfolge in der Datei und die Vorabpauschale wird dann nicht berücksichtigt. Zusätzliche Spalten werden beim Einlesen nicht weiterverwendet. Die Anwendung setzt außerdem voraus, dass die Werte in `shares` und `price` numerisch eingelesen werden können.
 
 ## Berechnungslogik
 
@@ -71,23 +84,62 @@ Der Code berücksichtigt Kauf- (`BUY`), Fusions-/Umtausch- (`MERGER`) und Verkau
 
 ### Aktueller Gewinn
 
-Der aktuelle Verkaufswert wird als Bestand multipliziert mit dem eingegebenen aktuellen Kurs berechnet. Der angezeigte Gewinn ergibt sich aus Verkaufswert minus den ermittelten Anschaffungskosten.
+Der Wert aller Anteile ist der Bestand multipliziert mit dem eingegebenen aktuellen Kurs. Der angezeigte Gewinn ergibt sich aus diesem Wert minus den ermittelten Anschaffungskosten. Die Gebühr ist hier noch nicht abgezogen.
+
+### Vorabpauschale
+
+Die Berechnung steht in `vorabpauschale.py` und folgt §§ 18 und 19 InvStG:
+
+1. **Je Anteil und Jahr:** Basisertrag = erster Kurs des Jahres × 70 % × Basiszins, höchstens aber die Wertsteigerung des Jahres plus Ausschüttungen. Davon werden die Ausschüttungen abgezogen, das Ergebnis ist nie negativ. Es wird nicht gerundet.
+2. **Je Kauf-Lot:** Im Kaufjahr entfällt ein Zwölftel für jeden vollen Monat vor dem Kaufmonat. Danach zählt jedes Jahr voll.
+3. **Beim Verkauf:** Steuerlicher Gewinn = (Verkaufswert − Anschaffungskosten − Gebühr − Vorabpauschalen) × (1 − Teilfreistellung).
+
+Abgezogen wird immer die volle Vorabpauschale und nicht die gezahlte Steuer. Das gilt auch, wenn wegen des Freistellungsauftrags gar keine Steuer angefallen ist.
+
+Die Vorabpauschale eines Jahres gilt erst am ersten Werktag des Folgejahres als zugeflossen. Bei einem Verkauf im Jahr 2026 zählen deshalb die Jahre bis 2025. Jahre mit negativem Basiszins (2021 und 2022) haben keine Vorabpauschale und werden nicht abgefragt.
+
+**Welche Kurse?** Maßgeblich sind der erste und der letzte Rücknahmepreis (NAV) des Jahres in Euro. Bei Fonds in Fremdwährung wird mit dem EZB-Kurs des jeweiligen Tages umgerechnet. Wurde der Fonds erst im Lauf des Jahres aufgelegt, zählt der erste verfügbare Kurs.
+
+**Zum Ausprobieren:** Mit `testdata.csv`, dem Kurs 172,74 €, 500 € Freistellungsauftrag, 1 € Gebühr und den folgenden erfundenen Kursen sind 60,65 Anteile zu verkaufen. Ohne Vorabpauschale wären es 32,60.
+
+| Jahr | Erster Kurs | Letzter Kurs |
+|---|---|---|
+| 2023 | 140 € | 152 € |
+| 2024 | 152 € | 165 € |
+| 2025 | 165 € | 170 € |
 
 ### Freistellungsauftrag
 
 Es wird eine Teilfreistellung, welcher manuell ausgewählt werden kann, beim Verkauf der Anteile berücksichtigt.
 
+Die Anwendung verkauft die ältesten Kauf-Lots zuerst, bis der Freistellungsauftrag ausgeschöpft ist. Reichen alle Anteile dafür nicht aus, schlägt sie alle vor. Das gilt auch, wenn die neuesten Käufe im Minus liegen und den steuerlichen Gewinn senken. Dann nennt sie zusätzlich die Anteilszahl, mit der er am höchsten wäre. Nur wenn der Verkauf aller Anteile gar keinen steuerlichen Gewinn ergibt, endet der Vorschlag schon bei dieser Anteilszahl. Deckt der Gewinn nicht einmal die Gebühr, schlägt sie keinen Verkauf vor.
+
+
 ### Rebalancing-Optionen
 
-Das Rebalancing erfolgt dem Prinzip des Verkaufs bis zum optimalen Zielgewicht und dem anschließenden Verkaufs/Kaufs weiterer Anteile bis zum Ausnutzen des Freistellungsauftrags.
+Das Rebalancing erfolgt dem Prinzip des Verkaufs bis zum optimalen Zielgewicht und dem anschließenden Verkaufs/Kaufs weiterer Anteile bis zum Ausnutzen des Freistellungsauftrags. Auch hier werden alle Anteile verkauft, wenn sie den Freistellungsauftrag nicht ausschöpfen. Die Gebühr zählt einmal je verkauftem Fonds.
+
+## Export und Import
+
+Der Export ist eine JSON-Datei. Sie enthält:
+
+- alle Eingaben: Fonds, Kurse, Freistellungsauftrag, Gebühr, Teilfreistellung, Verkaufsjahr, Fondsdaten, `MERGER`-Preise und Rebalancing-Einstellungen
+- alle Käufe, Fusionen und Verkäufe aus der CSV
+
+Kontodaten und andere Buchungen wie Kartenzahlungen sind nicht enthalten.
+
+Wird die Datei importiert, ersetzt sie alle jetzigen Eingaben und Transaktionen, eine CSV ist dann nicht nötig. Wird danach eine neuere CSV hochgeladen, gelten deren Transaktionen, und die Eingaben bleiben erhalten.
+
+Exporte aus früheren Versionen der Anwendung lassen sich weiterhin laden. Umgekehrt kann eine frühere Version die neuen Exporte nicht lesen.
 
 ## Hinweise und Einschränkungen
 
 - Die Ergebnisse hängen von der Vollständigkeit und korrekten Struktur der CSV-Datei ab.
 - Der eingegebene Kurs ist eine manuelle Eingabe und wird nicht automatisch von einer Börse abgerufen.
 - Die Anwendung dient der Orientierung und ersetzt keine Steuerberatung.
+- Berücksichtigt ist nur die Gebühr beim Verkauf. Gebühren beim Kauf liest die Anwendung nicht aus der CSV, sie würden den steuerlichen Gewinn zusätzlich etwas verringern.
 - Prüfe die Ergebnisse und die verwendeten Annahmen vor einer tatsächlichen Verkaufsentscheidung.
-- Die im Code verwendeten Transaktionstypen und die Reihenfolge der CSV-Daten beeinflussen das Ergebnis.
+- Die im Code verwendeten Transaktionstypen und, ohne die Spalte `date`, die Reihenfolge der CSV-Daten beeinflussen das Ergebnis.
 
 ## Projektstruktur
 
@@ -96,6 +148,8 @@ Beispiel für eine minimale Projektstruktur:
 ```text
 projektordner/
 ├── main.py
+├── vorabpauschale.py
+├── saved_data.py
 ├── README.md
 └── testdata.csv
 ```
@@ -107,10 +161,22 @@ projektordner/
 - Prüfe, ob die Datei tatsächlich `main.py` heißt.
 - Installiere die Abhängigkeiten mit `pip install pandas streamlit`.
 
-**Es werden keine Transaktionen gefunden**
-- Prüfe, ob die CSV die Spalten `type`, `symbol`, `shares` und `price` enthält.
-- Prüfe, ob die eingegebene ISIN mit den Werten in der Spalte `symbol` übereinstimmt.
-- Prüfe, ob die Datei Transaktionen für die gewünschte Position enthält.
+**Ein Fonds fehlt in der Liste**
+- Prüfe, ob die CSV Käufe dieses Fonds enthält und in der Spalte `symbol` seine ISIN steht.
 
-**Fehler beim Einlesen der CSV**
-- Prüfe, ob die Datei ein gültiges CSV-Format hat und die erforderlichen Spalten numerische Werte für `shares` und `price` enthalten.
+**Statt des Vorschlags erscheint nur ein Hinweis**
+- Der Hinweis nennt den Grund, meist fehlt noch eine Eingabe. Den Preis für einen `MERGER` trägst du bei den Fondsdaten ein.
+
+**Das Ergebnis passt nicht zum Broker**
+- Vergleiche den Rechenweg neben dem Vorschlag mit deiner Abrechnung.
+- Prüfe, ob die CSV deine letzten Verkäufe schon enthält. Dann gehört oben der Freistellungsauftrag hinein, der danach noch übrig ist.
+- Prüfe den Preis der `MERGER`-Anteile, den aktuellen Kurs und die Gebühr.
+
+**Die Vorabpauschale wird nicht berechnet**
+- Prüfe, ob die CSV die Spalte `date` im Format `JJJJ-MM-TT` enthält.
+- Prüfe, ob für alle angezeigten Jahre Kurse eingetragen sind.
+
+**Die Datei lässt sich nicht laden**
+- Die Meldung unter dem Upload nennt den Grund.
+- Nimm die CSV so, wie Trade Republic sie exportiert. Hast du sie vorher in Excel gespeichert, stehen darin oft Semikolons und Dezimalkommas.
+- Nimm als JSON-Datei nur eine, die du mit „Alle Daten exportieren“ gespeichert hast.
