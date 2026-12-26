@@ -1,5 +1,32 @@
+import math
+from dataclasses import dataclass
+from datetime import date
+from functools import partial
+from inspect import signature
+from typing import (
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    TypedDict
+)
+
 import pandas as pd
 import streamlit as st
+
+from saved_data import InputValue, SavedData, create_export, read_export
+from vorabpauschale import (
+    BASISZINS_PERCENT,
+    FundYear,
+    calculate_taxable_gain,
+    calculate_vorabpauschale_per_share,
+    get_holding_fraction,
+    get_relevant_years,
+    sum_vorabpauschalen
+)
 
 
 RELEVANT_COLUMNS = [
@@ -11,18 +38,79 @@ RELEVANT_COLUMNS = [
 
 
 def load_transactions(file):
-    """Load the Trade Republic transaction CSV."""
+    """
+    Load the Trade Republic transaction CSV.
 
-    df = pd.read_csv(
-        file,
-        skipinitialspace=True,
-    )
+    Raises a ValueError that names the problem if the file is unusable.
+    """
+
+    try:
+        df = pd.read_csv(
+            file,
+            skipinitialspace=True,
+        )
+
+    except ValueError as error:
+        raise ValueError(
+            f"Die Datei ist keine lesbare CSV ({error})."
+        ) from error
 
     df.columns = df.columns.str.strip()
 
+    missing_columns = [
+        column
+        for column in RELEVANT_COLUMNS
+        if column not in df.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(
+            f"Es fehlen die Spalten {', '.join(missing_columns)}."
+        )
+
+    dates = parse_dates(df)
+    names = read_names(df)
+
     df = df[RELEVANT_COLUMNS].copy()
 
-    return df
+    df["type"] = df["type"].astype(str).str.upper()
+    df["date"] = dates
+    df["name"] = names
+
+    try:
+        return df.astype({"shares": float, "price": float})
+
+    except ValueError as error:
+        raise ValueError(
+            "In den Spalten shares und price dürfen nur Zahlen "
+            "mit Dezimalpunkt stehen."
+        ) from error
+
+
+def parse_dates(df: pd.DataFrame) -> pd.Series:
+    """
+    Read the optional date column (YYYY-MM-DD).
+
+    Missing or unreadable dates become NaT.
+    """
+
+    if "date" not in df.columns:
+        return pd.Series(pd.NaT, index=df.index)
+
+    return pd.to_datetime(
+        df["date"].astype(str).str[:10],
+        format="%Y-%m-%d",
+        errors="coerce"
+    )
+
+
+def read_names(df: pd.DataFrame) -> pd.Series:
+    """Read the optional column with the names of the funds."""
+
+    if "name" not in df.columns:
+        return pd.Series(None, index=df.index, dtype=object)
+
+    return df["name"]
 
 
 def filter_asset(df, assets):
@@ -61,19 +149,94 @@ def filter_buys_and_sells(df):
     return df.loc[mask].copy()
 
 
-def get_transactions(file, assets):
+def sort_by_date(trades: pd.DataFrame) -> pd.DataFrame:
     """
-    Load CSV and return BUY/SELL transactions
-    for all symbols belonging to the same position.
+    Sort the transactions, oldest first.
+
+    Without complete dates, they have to be in FIFO order already.
     """
 
-    df = load_transactions(file)
+    if trades["date"].isna().any():
+        return trades
 
-    df = filter_asset(df, assets)
+    return trades.sort_values(
+        "date",
+        kind="stable",
+        ignore_index=True
+    )
 
-    df = filter_buys_and_sells(df)
 
-    return df
+def load_trades(file) -> pd.DataFrame:
+    """
+    Load the purchases, mergers and sales of all funds from the CSV.
+
+    Raises a ValueError if there are none.
+    """
+
+    trades = filter_buys_and_sells(load_transactions(file))
+
+    # This is also true for an empty table.
+    if trades["symbol"].isna().all():
+        raise ValueError(
+            "In der Datei stehen keine Käufe oder Verkäufe mit ISIN."
+        )
+
+    return sort_by_date(trades)
+
+
+def is_purchase(df: pd.DataFrame) -> pd.Series:
+    """
+    Mark the transactions that add shares to the position.
+
+    If a fund is merged into another one, the MERGER of the old fund
+    has negative shares and ends the position like a sale.
+    """
+
+    return df["type"].isin(["BUY", "MERGER"]) & (df["shares"] > 0)
+
+
+def needs_price_input(df: pd.DataFrame) -> pd.Series:
+    """
+    Mark the purchases whose price has to be entered by hand.
+
+    The CSV contains no price for a MERGER.
+    """
+
+    return is_purchase(df) & (
+        (df["type"] == "MERGER") | df["price"].isna()
+    )
+
+
+def describe_lot(lot: pd.Series) -> str:
+    """Name a purchase for the user."""
+
+    if pd.isna(lot["date"]):
+        return f"{lot['type']} ohne Datum"
+
+    return f"{lot['type']} vom {lot['date']:%d.%m.%Y}"
+
+
+def check_prices(lots: pd.DataFrame) -> None:
+    """
+    Raise a ValueError if the price of a purchase is missing.
+
+    Otherwise the missing price would silently lead to a wrong result.
+    """
+
+    lots_without_price = lots[lots["price"].isna()]
+
+    if lots_without_price.empty:
+        return
+
+    names = ", ".join(
+        describe_lot(lot)
+        for _, lot in lots_without_price.iterrows()
+    )
+
+    raise ValueError(
+        f"Es fehlt der Preis für {names}. "
+        f"Trag ihn bei den Fondsdaten ein."
+    )
 
 
 def find_first_remaining_buy(df):
@@ -82,14 +245,11 @@ def find_first_remaining_buy(df):
     after accounting for all SELL transactions.
     """
 
-    total_sold = abs(
-        df.loc[df["type"] == "SELL", "shares"].sum()
-    )
+    purchases = is_purchase(df)
 
-    for index, row in df.iterrows():
+    total_sold = df.loc[~purchases, "shares"].abs().sum()
 
-        if row["type"] != "MERGER" and row["type"] != "BUY":
-            continue
+    for index, row in df[purchases].iterrows():
 
         if total_sold >= row["shares"]:
             total_sold -= row["shares"]
@@ -130,15 +290,12 @@ def get_remaining_buys(df):
 
     if first_index is None:
         return pd.DataFrame(
-            columns=["shares", "price"]
+            columns=["date", "type", "shares", "price"]
         )
 
     remaining_buys = df.loc[
         (df.index >= first_index)
-        & (
-            (df["type"] == "BUY")
-            | (df["type"] == "MERGER")
-        )
+        & is_purchase(df)
     ].copy()
 
     remaining_buys.loc[
@@ -146,11 +303,118 @@ def get_remaining_buys(df):
         "shares"
     ] = remaining_shares
 
-    return remaining_buys[["shares", "price"]]
+    return remaining_buys[["date", "type", "shares", "price"]]
+
+
+def add_vorabpauschalen(
+    remaining_buys: pd.DataFrame,
+    vorabpauschale_by_year: Mapping[int, float]
+) -> pd.DataFrame:
+    """
+    Add the Vorabpauschalen that one share of each lot
+    has accumulated since its purchase.
+    """
+
+    return remaining_buys.assign(
+        vorabpauschalen=[
+            sum_vorabpauschalen(purchase_date, vorabpauschale_by_year)
+            for purchase_date in remaining_buys["date"]
+        ]
+    )
+
+
+def calculate_yearly_totals(
+    transactions: pd.DataFrame,
+    vorabpauschale_by_year: Mapping[int, float]
+) -> Dict[int, float]:
+    """
+    Calculate the total Vorabpauschale of each year
+    for the shares held at the end of that year.
+    """
+
+    totals: Dict[int, float] = {}
+
+    for year, vorabpauschale in vorabpauschale_by_year.items():
+
+        lots = get_remaining_buys(
+            transactions[transactions["date"].dt.year <= year]
+        )
+
+        totals[year] = sum(
+            shares * vorabpauschale * get_holding_fraction(purchase_date, year)
+            for purchase_date, shares in zip(lots["date"], lots["shares"])
+        )
+
+    return totals
+
+
+def calculate_lot_gains(
+    lots: pd.DataFrame,
+    current_price: float
+) -> pd.Series:
+    """Return the gain of each lot after deducting its Vorabpauschalen."""
+
+    return lots["shares"] * (
+        current_price - lots["price"] - lots["vorabpauschalen"]
+    )
+
+
+def get_most_profitable_lots(
+    remaining_buys: pd.DataFrame,
+    current_price: float,
+    shares_sold_anyway: float = 0.0,
+    sale_fee: float = 0.0
+) -> pd.DataFrame:
+    """
+    Return the oldest lots that together lead to the highest gain.
+
+    The newer lots are at a loss in total and would lower it. Lots of
+    shares that are sold anyway are always included. The result is empty
+    if the gain does not even cover the fee.
+    """
+
+    total_gains = calculate_lot_gains(
+        remaining_buys,
+        current_price
+    ).cumsum()
+
+    total_gains = total_gains[
+        remaining_buys["shares"].cumsum() >= shares_sold_anyway
+    ]
+
+    if not total_gains.max() > sale_fee:
+        return remaining_buys.iloc[:0]
+
+    return remaining_buys.loc[:total_gains.idxmax()]
+
+
+def get_sellable_lots(
+    remaining_buys: pd.DataFrame,
+    current_price: float,
+    sale_fee: float = 0.0
+) -> pd.DataFrame:
+    """
+    Return the lots to sell until the Freistellungsauftrag is used up.
+
+    These are all lots, even if the newest ones are at a loss. Only if
+    selling everything leads to no gain at all, the sale ends
+    at the highest gain.
+    """
+
+    if calculate_lot_gains(remaining_buys, current_price).sum() > sale_fee:
+        return remaining_buys
+
+    return get_most_profitable_lots(
+        remaining_buys,
+        current_price,
+        sale_fee=sale_fee
+    )
 
 
 def calculate_position_cost(remaining_buys):
     """Calculate total shares and acquisition cost."""
+
+    check_prices(remaining_buys)
 
     total_shares = remaining_buys["shares"].sum()
 
@@ -167,83 +431,128 @@ def calculate_position_cost(remaining_buys):
     return total_shares, total_cost, average_price
 
 
+def get_sold_lots(
+    remaining_buys: pd.DataFrame,
+    shares_to_sell: float
+) -> pd.DataFrame:
+    """Return the part of each lot that a sale takes, using FIFO."""
+
+    shares = remaining_buys["shares"]
+
+    shares_in_earlier_lots = shares.cumsum() - shares
+
+    sold_shares = (
+        (shares_to_sell - shares_in_earlier_lots)
+        .clip(lower=0.0)
+        .clip(upper=shares)
+    )
+
+    sold_lots = remaining_buys.assign(shares=sold_shares)
+
+    return sold_lots[sold_shares > 0]
+
+
 def calculate_sale_gain(
-    remaining_buys,
-    shares_to_sell,
-    current_price
-):
+    remaining_buys: pd.DataFrame,
+    shares_to_sell: float,
+    current_price: float,
+    sale_fee: float = 0.0
+) -> Tuple[float, float, float, float]:
     """
-    Calculate the acquisition cost and gain for selling
-    a given number of shares using FIFO.
+    Calculate the sale value, acquisition cost, deductible Vorabpauschalen
+    and gain for selling a given number of shares using FIFO.
+
+    § 20 (4) EStG: the fee of the sale lowers the gain. The Vorabpauschalen
+    are not yet deducted from it.
     """
 
-    shares_left = shares_to_sell
-    acquisition_cost = 0.0
+    check_prices(remaining_buys)
 
-    for _, row in remaining_buys.iterrows():
+    if shares_to_sell <= 0:
+        return 0.0, 0.0, 0.0, 0.0
 
-        if shares_left <= 0:
-            break
-
-        shares_from_lot = min(
-            shares_left,
-            row["shares"]
-        )
-
-        acquisition_cost += (
-            shares_from_lot *
-            row["price"]
-        )
-
-        shares_left -= shares_from_lot
-
-    if shares_left > 1e-9:
+    if shares_to_sell > remaining_buys["shares"].sum() + 1e-9:
         raise ValueError(
-            "Cannot sell more shares than are currently held."
+            "Laut CSV waren weniger Anteile im Depot, "
+            "als verkauft werden sollen."
         )
+
+    sold_lots = get_sold_lots(remaining_buys, shares_to_sell)
+
+    acquisition_cost = (
+        sold_lots["shares"] * sold_lots["price"]
+    ).sum()
+
+    vorabpauschalen = (
+        sold_lots["shares"] * sold_lots["vorabpauschalen"]
+    ).sum()
 
     sale_value = shares_to_sell * current_price
 
-    gain = sale_value - acquisition_cost
+    gain = sale_value - acquisition_cost - sale_fee
 
-    return sale_value, acquisition_cost, gain
+    return sale_value, acquisition_cost, vorabpauschalen, gain
 
 
 def calculate_shares_to_sell_for_freistellungsauftrag(
-    remaining_buys,
-    current_price,
-    freistellungsauftrag,
-    teilfreistellung
-):
+    remaining_buys: pd.DataFrame,
+    current_price: float,
+    freistellungsauftrag: float,
+    teilfreistellung: float,
+    sale_fee: float = 0.0
+) -> Tuple[float, float, float, float]:
     """
     Calculate how many shares need to be sold to use
     the given Freistellungsauftrag without exceeding it.
+    If all shares are not enough for that, all of them are sold.
 
-    FIFO is used for the acquisition costs.
+    FIFO is used for the acquisition costs. The Vorabpauschalen of
+    each lot reduce its gain, the fee reduces the gain of the whole sale.
+
+    Returns the shares, the realized gain after the fee, the deducted
+    Vorabpauschalen and the taxable gain.
     """
 
-    if freistellungsauftrag <= 0:
-        return 0.0, 0.0, 0.0
+    check_prices(remaining_buys)
 
-    # Benötigter Gewinn vor Teilfreistellung
+    if freistellungsauftrag <= 0:
+        return 0.0, 0.0, 0.0, 0.0
+
+    # Gain needed before the Teilfreistellung and the fee
     required_gain = (
         freistellungsauftrag
         / (1 - teilfreistellung)
+        + sale_fee
     )
 
     remaining_gain = required_gain
     shares_to_sell = 0.0
     acquisition_cost = 0.0
+    vorabpauschalen = 0.0
 
-    for _, row in remaining_buys.iterrows():
+    sellable_lots = get_sellable_lots(
+        remaining_buys,
+        current_price,
+        sale_fee
+    )
 
-        if remaining_gain <= 0:
+    if sellable_lots.empty:
+        return 0.0, 0.0, 0.0, 0.0
+
+    for _, row in sellable_lots.iterrows():
+
+        # The allowance is used up. The tolerance covers rounding errors,
+        # otherwise losing lots that follow would be sold as well.
+        if remaining_gain <= 1e-6:
             break
 
         lot_shares = row["shares"]
         lot_price = row["price"]
+        lot_vorabpauschalen = row["vorabpauschalen"]
 
-        gain_per_share = current_price - lot_price
+        gain_per_share = (
+            current_price - lot_price - lot_vorabpauschalen
+        )
 
         # Dieses Lot erzeugt keinen positiven Gewinn
         if gain_per_share <= 0:
@@ -252,6 +561,10 @@ def calculate_shares_to_sell_for_freistellungsauftrag(
 
             acquisition_cost += (
                 lot_shares * lot_price
+            )
+
+            vorabpauschalen += (
+                lot_shares * lot_vorabpauschalen
             )
 
             remaining_gain -= (
@@ -272,6 +585,10 @@ def calculate_shares_to_sell_for_freistellungsauftrag(
             shares_from_lot * lot_price
         )
 
+        vorabpauschalen += (
+            shares_from_lot * lot_vorabpauschalen
+        )
+
         gain_from_lot = (
             shares_from_lot * gain_per_share
         )
@@ -281,26 +598,49 @@ def calculate_shares_to_sell_for_freistellungsauftrag(
     sale_value = shares_to_sell * current_price
 
     realized_gain = (
-        sale_value - acquisition_cost
+        sale_value - acquisition_cost - sale_fee
     )
 
-    taxable_gain = (
-        realized_gain * (1 - teilfreistellung)
+    taxable_gain = calculate_taxable_gain(
+        realized_gain,
+        vorabpauschalen,
+        teilfreistellung
     )
 
     return (
         shares_to_sell,
         realized_gain,
+        vorabpauschalen,
         taxable_gain
     )
 
 
+def add_taxable_gain(
+    sold_lots: pd.DataFrame,
+    current_price: float,
+    teilfreistellung: float
+) -> pd.DataFrame:
+    """Add the taxable gain of each sold lot."""
+
+    return sold_lots.assign(
+        taxable_gain=[
+            calculate_taxable_gain(
+                lot["shares"] * (current_price - lot["price"]),
+                lot["shares"] * lot["vorabpauschalen"],
+                teilfreistellung
+            )
+            for _, lot in sold_lots.iterrows()
+        ]
+    )
+
 
 def calculate_portfolio_rebalancing(
     etf_daten,
-    csv_file,
+    transactions_by_isin: Mapping[str, pd.DataFrame],
     freistellungsauftrag,
-    teilfreistellung
+    teilfreistellung,
+    vorabpauschale_by_isin: Mapping[str, Mapping[int, float]],
+    sale_fee: float = 0.0
 ):
     """
     tax optimized portfolio-rebalancing.
@@ -308,6 +648,9 @@ def calculate_portfolio_rebalancing(
     1. necessary sells.
     2. additional sells to use the FSA.
     3. buy-orders for rebalancing.
+
+    The transactions and the Vorabpauschalen per share and year
+    are looked up by ISIN. The fee applies once to every fund sold.
     """
 
     positionen = []
@@ -334,39 +677,23 @@ def calculate_portfolio_rebalancing(
         if kurs <= 0:
             raise ValueError(f"Ungültiger Kurs für {isin}")
 
-        csv_file.seek(0)
-
-        transactions = get_transactions(
-            csv_file,
-            [isin]
+        remaining_buys = add_vorabpauschalen(
+            get_remaining_buys(transactions_by_isin[isin.upper()]),
+            vorabpauschale_by_isin.get(isin.upper(), {})
         )
 
-        if transactions.empty:
+        try:
 
-            remaining_buys = pd.DataFrame(
-                columns=["shares", "price"]
+            (
+                anzahl_anteile,
+                _,
+                _
+            ) = calculate_position_cost(
+                remaining_buys
             )
 
-            anzahl_anteile = 0.0
-
-        else:
-
-            remaining_buys = get_remaining_buys(
-                transactions
-            )
-
-            if remaining_buys.empty:
-                anzahl_anteile = 0.0
-
-            else:
-
-                (
-                    anzahl_anteile,
-                    _,
-                    _
-                ) = calculate_position_cost(
-                    remaining_buys
-                )
+        except ValueError as error:
+            raise ValueError(f"{isin}: {error}") from error
 
         aktueller_wert = anzahl_anteile * kurs
 
@@ -430,14 +757,15 @@ def calculate_portfolio_rebalancing(
     def berechne_verkauf(index, anteile):
 
         if anteile <= 0:
-            return 0.0, 0.0, 0.0
+            return 0.0, 0.0, 0.0, 0.0
 
         row = portfolio.iloc[index]
 
         return calculate_sale_gain(
             row["Remaining Buys"],
             anteile,
-            row["Kurs"]
+            row["Kurs"],
+            sale_fee
         )
 
     def steuerlicher_gewinn(index, anteile):
@@ -445,14 +773,18 @@ def calculate_portfolio_rebalancing(
         if anteile <= 0:
             return 0.0
 
-        _, _, gewinn = berechne_verkauf(
+        _, _, vorabpauschalen, gewinn = berechne_verkauf(
             index,
             anteile
         )
 
         return max(
             0.0,
-            gewinn * (1 - teilfreistellung)
+            calculate_taxable_gain(
+                gewinn,
+                vorabpauschalen,
+                teilfreistellung
+            )
         )
 
     # necessary sells
@@ -515,8 +847,15 @@ def calculate_portfolio_rebalancing(
 
         row = portfolio.iloc[i]
 
+        verkaufbare_anteile = get_most_profitable_lots(
+            row["Remaining Buys"],
+            row["Kurs"],
+            verkaufte_anteile[i],
+            sale_fee
+        )["shares"].sum()
+
         noch_verfuegbar = (
-            row["Anteile"] - verkaufte_anteile[i]
+            verkaufbare_anteile - verkaufte_anteile[i]
         )
 
         if noch_verfuegbar <= 0:
@@ -529,7 +868,7 @@ def calculate_portfolio_rebalancing(
 
         voll_steuerlich = steuerlicher_gewinn(
             i,
-            row["Anteile"]
+            verkaufbare_anteile
         )
 
         zusaetzlicher_gewinn = max(
@@ -544,6 +883,14 @@ def calculate_portfolio_rebalancing(
         if zusaetzlicher_gewinn <= fsa_rest:
 
             extra_verkauf = noch_verfuegbar
+
+            # The FSA is not used up. So sell all shares, even if the
+            # newest lots are at a loss, as long as that adds a gain.
+            if (
+                steuerlicher_gewinn(i, row["Anteile"])
+                > bereits_steuerlich
+            ):
+                extra_verkauf = row["Anteile"] - verkaufte_anteile[i]
 
         else:
 
@@ -626,14 +973,17 @@ def calculate_portfolio_rebalancing(
         (
             sale_value,
             acquisition_cost,
+            vorabpauschalen,
             realized_gain
         ) = berechne_verkauf(
             i,
             shares_to_sell
         )
 
-        taxable_gain = realized_gain * (
-            1 - teilfreistellung
+        taxable_gain = calculate_taxable_gain(
+            realized_gain,
+            vorabpauschalen,
+            teilfreistellung
         )
 
         if shares_to_sell > 0 and shares_to_buy > 0:
@@ -673,6 +1023,8 @@ def calculate_portfolio_rebalancing(
             "Anschaffungskosten": acquisition_cost,
 
             "Realisierter Gewinn": realized_gain,
+
+            "Vorabpauschalen": vorabpauschalen,
 
             "Steuerlicher Gewinn": taxable_gain,
 
@@ -715,457 +1067,1703 @@ def calculate_portfolio_rebalancing(
     )
 
 
-
 # ============================================================
 # STREAMLIT GUI
 # ============================================================
 
-st.set_page_config(
-    page_title="ETF Steuerrechner",
-    layout="wide"
+# Smaller remaining positions only come from rounding errors.
+MIN_SHARES = 1e-6
+
+# Shows as many decimals as the user entered.
+PRICE_FORMAT = "%.8g"
+
+AMOUNT_FORMAT = "%.2f"
+
+# Newer Streamlit versions fill the page with a table on their own
+# and warn about the argument that older ones need for it.
+TABLES_FILL_PAGE = (
+    signature(st.dataframe).parameters["width"].default == "stretch"
 )
 
-st.title("ETF Steuerrechner")
-
-st.write(
-    "FIFO-Berechnung der verbleibenden ETF-Anteile "
-    "und des zur Nutzung des Freistellungsauftrags "
-    "erforderlichen Verkaufs."
-)
-
-
-# ------------------------------------------------------------
-# INPUT
-# ------------------------------------------------------------
-
-st.header("Eingaben")
-
-csv_file = st.file_uploader(
-    "Trade Republic Transaktions-CSV",
-    type=["csv"]
-)
-
-col1, col2 = st.columns(2)
-
-with col1:
-    current_price = st.number_input(
-        "Aktueller Kurs (€)",
-        min_value=0.0,
-        value=172.74,
-        step=0.01
-    )
-
-with col2:
-    freistellungsauftrag = st.number_input(
-        "Verbleibender Freistellungsauftrag (€)",
-        min_value=0.0,
-        value=754.79,
-        step=0.01
-    )
-
-asset = st.text_input(
-    "ISIN",
-    value="IE00BK5BQT80"
-)
-
-# Teilfreistellung
-
-moegliche_teilfreistellungen = {
+# The keys are part of exported files, so they must not change.
+TEILFREISTELLUNGEN: Dict[str, float] = {
     "Aktienfonds ≥ 51%": 0.3,
     "Mischfonds (Aktienquote ≥ 25%)": 0.15,
     "Sonstige (Aktienquote < 25%)": 0.0
 }
 
-teilfreistellung = st.selectbox(
-    "Teilfreistellung:",
-    options=list(moegliche_teilfreistellungen.keys()),
-    index = 0
+TYPE_NAMES: Dict[str, str] = {
+    "BUY": "Kauf",
+    "SELL": "Verkauf"
+}
+
+# The app also works without this style, it only looks less tidy then.
+STYLE = """
+<style>
+.block-container {
+    max-width: 75rem;
+    padding-top: 2.5rem;
+}
+/* Smaller numbers and wrapped labels, so that nothing is cut off. */
+[data-testid="stMetricValue"] {
+    font-size: 1.6rem;
+}
+[data-testid="stMetricLabel"] * {
+    white-space: normal !important;
+}
+.main-number strong {
+    display: block;
+    font-size: 2.75rem;
+    line-height: 1.3;
+}
+/* The steps of the calculation: full width, lines only between the rows. */
+[data-testid="stMarkdownContainer"] table {
+    border-style: hidden;
+    font-size: 0.9rem;
+    width: 100%;
+}
+[data-testid="stMarkdownContainer"] :is(th, td) {
+    border-width: 1px 0;
+    padding: 0.33rem 0;
+}
+</style>
+"""
+
+
+class EtfInput(TypedDict):
+    """One row of the rebalancing inputs."""
+
+    ISIN: str
+    Kurs: float
+    Zielgewicht: float
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Inputs that apply to the sale of every fund."""
+
+    teilfreistellung: float
+    sale_fee: float
+    sale_year: int
+
+
+@dataclass(frozen=True)
+class Fund:
+    """The transactions of a fund including all prices entered by hand."""
+
+    isin: str
+    transactions: pd.DataFrame
+    vorabpauschale_by_year: Dict[int, float]
+    missing_years: List[int]
+
+
+# ------------------------------------------------------------
+# NUMBERS AND TABLES
+# ------------------------------------------------------------
+
+def format_number(value: float, decimals: int = 2) -> str:
+    """Write a number the German way, for example 1.234,56."""
+
+    # Adding zero turns a rounded -0.0 into 0.0.
+    text = f"{round(value, decimals) + 0.0:,.{decimals}f}"
+
+    return text.translate(str.maketrans(",.", ".,"))
+
+
+def format_nonzero(value: float, decimals: int = 2) -> str:
+    """Like format_number, but with a dash instead of zero."""
+
+    return "–" if value == 0 else format_number(value, decimals)
+
+
+def format_shares(shares: float) -> str:
+    """Write a number of shares with all decimals the broker uses."""
+
+    return format_number(shares, 6)
+
+
+def format_euro(amount: float, decimals: int = 2) -> str:
+    """Write an amount in euros."""
+
+    return f"{format_number(amount, decimals)}\u00a0€"
+
+
+def format_percent(fraction: float, decimals: int = 0) -> str:
+    """Write a fraction of one as a percentage."""
+
+    return f"{format_number(fraction * 100, decimals)}\u00a0%"
+
+
+def join_words(words: Sequence[str]) -> str:
+    """Join words to a list, for example "2023, 2024 und 2025"."""
+
+    if len(words) < 2:
+        return "".join(words)
+
+    return f"{', '.join(words[:-1])} und {words[-1]}"
+
+
+def show_metrics(values: Mapping[str, str], columns: int) -> None:
+    """Show labelled values in rows of the given length."""
+
+    items = list(values.items())
+
+    for start in range(0, len(items), columns):
+
+        row = items[start:start + columns]
+
+        for column, (label, value) in zip(st.columns(columns), row):
+            column.metric(label, value)
+
+
+def show_main_number(label: str, value: str, note: str) -> None:
+    """Show the most important number of the page."""
+
+    st.markdown(
+        f'<p class="main-number">{label}<strong>{value}</strong>{note}</p>',
+        unsafe_allow_html=True
+    )
+
+
+def show_table(
+    table: pd.DataFrame,
+    decimals: Mapping[str, int],
+    dash_columns: Sequence[str] = ()
+) -> None:
+    """
+    Show a table with German dates and numbers.
+
+    The decimal places are given by column name. In the dash columns,
+    a dash replaces zeros and missing values, so that the others stand out.
+    """
+
+    table = table.fillna(dict.fromkeys(dash_columns, 0.0))
+
+    styler = table.style.format(
+        "{:%d.%m.%Y}",
+        subset=table.select_dtypes("datetime").columns,
+        na_rep=""
+    )
+
+    for column, places in decimals.items():
+
+        format_value = (
+            format_nonzero if column in dash_columns else format_number
+        )
+
+        styler = styler.format(
+            partial(format_value, decimals=places),
+            subset=[column],
+            na_rep=""
+        )
+
+    if TABLES_FILL_PAGE:
+        st.dataframe(styler, hide_index=True)
+        return
+
+    st.dataframe(styler, hide_index=True, use_container_width=True)
+
+
+# ------------------------------------------------------------
+# REMEMBERED INPUTS
+# ------------------------------------------------------------
+
+def get_remembered_inputs() -> Dict[str, InputValue]:
+    """Return the last value of every input by key, also of hidden ones."""
+
+    return st.session_state.setdefault("remembered_inputs", {})
+
+
+def remember_inputs() -> None:
+    """
+    Keep the current values of all inputs.
+
+    Streamlit forgets inputs that are not shown, for example the
+    prices of a fund after switching to another one.
+    """
+
+    remembered = get_remembered_inputs()
+
+    for key in remembered:
+
+        if key in st.session_state:
+            remembered[key] = st.session_state[key]
+
+
+def prepare_input(key: str, default: InputValue) -> str:
+    """
+    Set the value of an input before it is shown and return its key.
+
+    An empty input falls back to its default.
+    """
+
+    remembered = get_remembered_inputs()
+
+    if st.session_state.get(key) is None:
+
+        value = remembered.get(key)
+
+        st.session_state[key] = default if value is None else value
+
+    remembered[key] = st.session_state[key]
+
+    return key
+
+
+def prepare_choice(key: str, options: Sequence[InputValue]) -> str:
+    """
+    Like prepare_input, for an input with fixed options.
+
+    The first option is the default. It also replaces a remembered value
+    that is no longer offered, for example the sale year of an old export.
+    """
+
+    remembered = get_remembered_inputs()
+
+    if remembered.get(key) not in options:
+        remembered.pop(key, None)
+        st.session_state.pop(key, None)
+
+    return prepare_input(key, options[0])
+
+
+def optional_number_input(
+    label: str,
+    key: str,
+    default: Optional[float] = None,
+    min_value: Optional[float] = None,
+    number_format: str = PRICE_FORMAT,
+    help_text: Optional[str] = None
+) -> Optional[float]:
+    """Number input that may be empty, which is returned as None."""
+
+    return st.number_input(
+        label,
+        min_value=min_value,
+        value=None,
+        step=0.01,
+        format=number_format,
+        key=prepare_input(key, default),
+        help=help_text
+    )
+
+
+# ------------------------------------------------------------
+# DATA
+# ------------------------------------------------------------
+
+def load_file() -> None:
+    """
+    Load the uploaded file.
+
+    A CSV replaces the transactions, an export of this app
+    replaces the inputs as well.
+    """
+
+    upload_number = st.session_state["upload_number"]
+
+    file = st.session_state[f"file_{upload_number}"]
+
+    if file is None:
+        return
+
+    # A new key empties the upload, so that it is ready for the next file.
+    st.session_state["upload_number"] = upload_number + 1
+
+    try:
+
+        if file.name.lower().endswith(".json"):
+            import_saved_data(file.getvalue())
+        else:
+            st.session_state["trades"] = load_trades(file)
+
+    except ValueError as error:
+        st.session_state["load_error"] = (
+            f"{file.name} lässt sich nicht laden. {error}"
+        )
+        return
+
+    st.session_state["load_error"] = None
+
+
+def import_saved_data(content: bytes) -> None:
+    """Replace all inputs and transactions with those of an export."""
+
+    saved_data = read_export(content)
+
+    for key in get_remembered_inputs():
+        st.session_state.pop(key, None)
+
+    st.session_state["remembered_inputs"] = saved_data.inputs
+
+    trades = saved_data.trades
+
+    # An export without transactions still contains the inputs.
+    # The second condition is also true for an empty table.
+    st.session_state["trades"] = (
+        None
+        if trades is None or trades["symbol"].isna().all()
+        else sort_by_date(trades)
+    )
+
+
+def read_trades() -> Optional[pd.DataFrame]:
+    """
+    Show the upload and what was loaded with it.
+
+    Returns None while there are no transactions.
+    """
+
+    upload_number = st.session_state.setdefault("upload_number", 0)
+
+    st.file_uploader(
+        "CSV von Trade Republic oder exportierte Daten (JSON)",
+        type=["csv", "json"],
+        key=f"file_{upload_number}",
+        on_change=load_file,
+        help=(
+            "Eine CSV ersetzt nur die Transaktionen, deine Eingaben bleiben "
+            "erhalten. Ein Export dieser App ersetzt beides."
+        )
+    )
+
+    load_error = st.session_state.get("load_error")
+
+    if load_error is not None:
+        st.error(load_error)
+
+    trades = st.session_state.get("trades")
+
+    if trades is None:
+
+        if get_remembered_inputs():
+            st.info(
+                "Deine Eingaben sind geladen, aber die Datei enthält keine "
+                "Transaktionen. Lade dafür noch die CSV hoch."
+            )
+
+        return None
+
+    st.success(describe_trades(trades))
+
+    return trades
+
+
+def describe_trades(trades: pd.DataFrame) -> str:
+    """Tell how many transactions are loaded and how recent they are."""
+
+    last_date = trades["date"].max()
+
+    if pd.isna(last_date):
+        return f"{len(trades)} Transaktionen geladen."
+
+    return (
+        f"{len(trades)} Transaktionen geladen, "
+        f"die letzte vom {last_date:%d.%m.%Y}."
+    )
+
+
+def show_export(trades: pd.DataFrame) -> None:
+    """Offer all inputs and transactions as one file."""
+
+    st.download_button(
+        "Alle Daten exportieren",
+        data=create_export(
+            SavedData(get_remembered_inputs(), trades)
+        ),
+        file_name=(
+            f"freistellungsauftragsrechner_{date.today():%Y-%m-%d}.json"
+        ),
+        mime="application/json",
+        help=(
+            "Speichert alle Eingaben und Transaktionen in einer Datei, die "
+            "du hier später wieder laden kannst. Kontodaten sind nicht "
+            "enthalten."
+        )
+    )
+
+
+# ------------------------------------------------------------
+# INPUTS
+# ------------------------------------------------------------
+
+def read_settings() -> Settings:
+    """Ask for the inputs that rarely change."""
+
+    fund_types = list(TEILFREISTELLUNGEN)
+
+    fund_type = st.selectbox(
+        "Teilfreistellung",
+        options=fund_types,
+        # The full name does not fit into the sidebar.
+        format_func=lambda name: (
+            f"{format_percent(TEILFREISTELLUNGEN[name])} · {name.split()[0]}"
+        ),
+        key=prepare_choice("teilfreistellung", fund_types),
+        help=(
+            "Hängt von der Aktienquote des Fonds ab: Aktienfonds haben "
+            "mindestens 51 %, Mischfonds mindestens 25 %."
+        )
+    )
+
+    sale_fee = st.number_input(
+        "Gebühr je Verkauf (€)",
+        min_value=0.0,
+        step=0.01,
+        key=prepare_input("sale_fee", 1.0),
+        help=(
+            "Zieht dein Broker beim Verkauf ab, bei Trade Republic als "
+            "„Abwicklungspauschale“. Sie mindert den steuerlichen Gewinn."
+        )
+    )
+
+    sale_years = [date.today().year, date.today().year + 1]
+
+    sale_year = st.selectbox(
+        "Jahr des Verkaufs",
+        options=sale_years,
+        key=prepare_choice("sale_year", sale_years),
+        help=(
+            "Abgezogen werden die Vorabpauschalen bis zum Vorjahr des "
+            "Verkaufs. Die für das Verkaufsjahr selbst fällt bei verkauften "
+            "Anteilen nicht an."
+        )
+    )
+
+    return Settings(TEILFREISTELLUNGEN[fund_type], sale_fee, sale_year)
+
+
+def list_funds(trades: pd.DataFrame) -> pd.DataFrame:
+    """
+    List all funds by ISIN with their name and remaining shares.
+
+    The most valuable position comes first, measured by the last price
+    in the transactions.
+    """
+
+    shares = trades["shares"].abs()
+
+    # Transactions without an ISIN belong to no group.
+    funds = trades.assign(
+        symbol=trades["symbol"].str.upper(),
+        shares=shares.where(is_purchase(trades), -shares)
+    ).groupby("symbol").agg(
+        name=("name", "last"),
+        shares=("shares", "sum"),
+        price=("price", "last")
+    )
+
+    values = funds["shares"] * funds["price"]
+
+    return funds.loc[values.sort_values(ascending=False).index]
+
+
+def get_fund_name(isin: str, funds: pd.DataFrame) -> str:
+    """Return the name of a fund with its ISIN, if the CSV contains one."""
+
+    name = funds["name"].get(isin)
+
+    return isin if pd.isna(name) else f"{name} · {isin}"
+
+
+def read_isin(funds: pd.DataFrame) -> str:
+    """Let the user choose one of the funds."""
+
+    isins = funds.index.tolist()
+
+    return st.selectbox(
+        "Fonds",
+        options=isins,
+        format_func=partial(get_fund_name, funds=funds),
+        key=prepare_choice("asset", isins)
+    )
+
+
+def read_freistellungsauftrag() -> Optional[float]:
+    """Ask for the allowance that is still available."""
+
+    return optional_number_input(
+        "Verbleibender Freistellungsauftrag (€)",
+        key="freistellungsauftrag",
+        min_value=0.0,
+        number_format=AMOUNT_FORMAT,
+        help_text="Der Betrag, den dein Broker als noch verfügbar anzeigt."
+    )
+
+
+# ------------------------------------------------------------
+# PRICES OF A FUND
+# ------------------------------------------------------------
+
+LOT_PRICE_HELP = (
+    "Kurs, zu dem dein Broker die Anteile eingebucht hat. Wurde die Fusion "
+    "als Verkauf und Neukauf versteuert, ist das meist der Rücknahmepreis "
+    "(NAV) vom Tag davor, nicht der Börsenkurs am Tag der Fusion."
 )
 
-teilfreistellung_wert = moegliche_teilfreistellungen[teilfreistellung]
+PRICE_HELP = (
+    "Rücknahmepreis (NAV) in Euro. Bei Fonds in Fremdwährung "
+    "mit dem EZB-Kurs des Tages umrechnen."
+)
 
-# Rebalancing
-st.divider()
+FIRST_PRICE_HELP = (
+    f"{PRICE_HELP} Wurde der Fonds erst in diesem Jahr aufgelegt, zum "
+    f"Beispiel für eine Fusion, gilt der erste Kurs nach der Auflage."
+)
 
-rebalancing = st.checkbox("Rebalancing durchführen")
 
-etf_daten = []
+def get_lots_without_price(
+    transactions: pd.DataFrame,
+    lots: pd.DataFrame
+) -> pd.DataFrame:
+    """Return those of the given lots that have no price in the CSV."""
 
-if rebalancing:
+    purchases = transactions[needs_price_input(transactions)]
 
-    st.subheader("Rebalancing-Einstellungen")
-
-    anzahl_etfs = st.number_input(
-        "Wie viele ETFs stehen zur Verfügung?",
-        min_value=1,
-        max_value=20,
-        value=2,
-        step=1
+    # The number tells several mergers on the same day apart.
+    purchases = purchases.assign(
+        number=purchases.groupby("date", dropna=False).cumcount()
     )
 
-    st.write("**ETF-Daten:**")
+    return purchases[purchases.index.isin(lots.index)]
 
-    ETF_DEFAULTS = [
-        {
-            "ISIN": "IE0009DRDY20",
-            "Zielgewicht": 70.0,
-            "Kurs": 40.660
-        },
-        {
-            "ISIN": "LU2300295123",
-            "Zielgewicht": 30.0,
-            "Kurs": 24.270
+
+def get_lot_price_key(isin: str, lot: pd.Series) -> str:
+    """Return the key of the input for the price of a lot."""
+
+    return f"lot_price_{isin}_{str(lot['date'])[:10]}_{lot['number']}"
+
+
+def read_lot_price(isin: str, lot: pd.Series) -> float:
+    """Ask for the price of one purchase. Return NaN while it is empty."""
+
+    price = optional_number_input(
+        f"Preis je Anteil (€): {describe_lot(lot)}, "
+        f"{format_shares(lot['shares'])} Anteile",
+        key=get_lot_price_key(isin, lot),
+        default=lot["price"] if lot["price"] > 0 else None,
+        min_value=0.0001,
+        help_text=LOT_PRICE_HELP
+    )
+
+    return math.nan if price is None else price
+
+
+def read_lot_prices(
+    isin: str,
+    transactions: pd.DataFrame,
+    lots_without_price: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Ask for the prices of the given lots
+    and return the transactions with the entered prices.
+    """
+
+    if lots_without_price.empty:
+        return transactions
+
+    st.write(
+        "Für einen MERGER enthält die CSV keinen Preis. Trag ihn hier ein, "
+        "alle Berechnungen nutzen diesen Wert."
+    )
+
+    # As wide as two of the four inputs below.
+    column, _ = st.columns(2)
+
+    with column:
+        entered_prices = {
+            index: read_lot_price(isin, lot)
+            for index, lot in lots_without_price.iterrows()
         }
+
+    return transactions.assign(
+        price=[
+            entered_prices.get(index, price)
+            for index, price in transactions["price"].items()
+        ]
+    )
+
+
+def get_vorabpauschale_years(lots: pd.DataFrame, sale_year: int) -> List[int]:
+    """
+    Return the years whose Vorabpauschale applies to the given lots.
+
+    It cannot be calculated if a purchase date is missing.
+    """
+
+    purchase_dates = lots["date"]
+
+    if purchase_dates.empty or purchase_dates.isna().any():
+        return []
+
+    return get_relevant_years(purchase_dates.min().year, sale_year)
+
+
+def read_fund_years(
+    isin: str,
+    years: Sequence[int]
+) -> Dict[int, Optional[FundYear]]:
+    """Ask for the figures of a fund in every given year."""
+
+    if years:
+        st.write(
+            "Für die Vorabpauschale braucht die App den ersten und letzten "
+            "Kurs jedes Jahres. Ausschüttungen und Basiszins sind schon "
+            "ausgefüllt."
+        )
+
+    return {
+        year: read_fund_year(isin, year)
+        for year in years
+    }
+
+
+def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
+    """Show the inputs of one year. Return None while one of them is empty."""
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        first_price = optional_number_input(
+            f"Erster Kurs {year} (€)",
+            key=f"first_price_{isin}_{year}",
+            min_value=0.0001,
+            help_text=FIRST_PRICE_HELP
+        )
+
+    with col2:
+        last_price = optional_number_input(
+            f"Letzter Kurs {year} (€)",
+            key=f"last_price_{isin}_{year}",
+            min_value=0.0001,
+            help_text=PRICE_HELP
+        )
+
+    with col3:
+        distributions = optional_number_input(
+            f"Ausschüttungen {year} je Anteil (€)",
+            key=f"distributions_{isin}_{year}",
+            default=0.0,
+            min_value=0.0,
+            help_text="Bei thesaurierenden Fonds 0."
+        )
+
+    with col4:
+        basiszins_percent = optional_number_input(
+            f"Basiszins {year} (%)",
+            key=f"basiszins_{isin}_{year}",
+            default=BASISZINS_PERCENT.get(year),
+            help_text="Vom Bundesfinanzministerium jeden Januar veröffentlicht."
+        )
+
+    if (
+        basiszins_percent is None
+        or first_price is None
+        or last_price is None
+        or distributions is None
+    ):
+        return None
+
+    return FundYear(
+        basiszins_percent,
+        first_price,
+        last_price,
+        distributions
+    )
+
+
+def has_missing_prices(
+    isin: str,
+    lots_without_price: pd.DataFrame,
+    years: Sequence[int]
+) -> bool:
+    """Tell whether the user still has to enter prices of a fund."""
+
+    remembered = get_remembered_inputs()
+
+    return any(
+        remembered.get(f"{name}_{isin}_{year}") is None
+        for name in ("first_price", "last_price")
+        for year in years
+    ) or any(
+        remembered.get(get_lot_price_key(isin, lot)) is None
+        and pd.isna(lot["price"])
+        for _, lot in lots_without_price.iterrows()
+    )
+
+
+def read_fund(
+    isin: str,
+    transactions: pd.DataFrame,
+    sale_year: int,
+    title: str = "Fondsdaten"
+) -> Fund:
+    """
+    Ask for the prices of a fund that the CSV does not contain.
+
+    These are the prices of merged shares, and the first and last price
+    of every year with a Vorabpauschale.
+    """
+
+    lots = get_remaining_buys(transactions)
+
+    lots_without_price = get_lots_without_price(transactions, lots)
+
+    years = get_vorabpauschale_years(lots, sale_year)
+
+    contents = [
+        *([] if lots_without_price.empty else ["MERGER-Preis"]),
+        *(["Kurse für die Vorabpauschale"] if years else [])
     ]
 
-    for i in range(int(anzahl_etfs)):
+    if not contents:
+        return Fund(isin, transactions, {}, [])
 
-        defaults = (
-            ETF_DEFAULTS[i]
-            if i < len(ETF_DEFAULTS)
-            else {}
-        )
-
-        st.markdown(
-            f"**ETF {i+1}**"
-        )
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-
-            isin = st.text_input(
-                "ISIN",
-                value=defaults.get("ISIN", ""),
-                key=f"isin_{i}"
-            )
-
-        with col2:
-            kurs = st.number_input(
-                "Aktueller Wert (€) / Kurs pro Anteil (€)",
-                min_value=0.0,
-                value=defaults.get("Kurs", 0.0),
-                step=100.0,
-                key=f"wert_{i}"
-            )
-
-        with col3:
-            zielgewicht = st.number_input(
-                "Zielgewicht (%)",
-                min_value=0.0,
-                max_value=100.0,
-                value=defaults.get("Zielgewicht", 0.0),
-                step=1.0,
-                key=f"gewicht_{i}"
-            )
-
-        etf_daten.append({
-            "ISIN": isin,
-            "Kurs": kurs,
-            "Zielgewicht": zielgewicht
-        })
-
-# ------------------------------------------------------------
-# CALCULATION
-# ------------------------------------------------------------
-
-if csv_file is not None:
-
-    transactions = get_transactions(
-        csv_file,
-        [asset]
+    # Decided once, so that the inputs do not close while the user types.
+    expanded = st.session_state.setdefault(
+        f"prices_open_{st.session_state['upload_number']}_{isin}_{sale_year}",
+        has_missing_prices(isin, lots_without_price, years)
     )
 
-    st.header("Transaktionen")
+    with st.expander(
+        f"{title}: {join_words(contents)}",
+        expanded=expanded
+    ):
 
-    st.dataframe(
+        transactions = read_lot_prices(
+            isin,
+            transactions,
+            lots_without_price
+        )
+
+        fund_years = read_fund_years(isin, years)
+
+    return Fund(
+        isin,
         transactions,
-        use_container_width=True
+        vorabpauschale_by_year={
+            year: calculate_vorabpauschale_per_share(fund_year)
+            for year, fund_year in fund_years.items()
+            if fund_year is not None
+        },
+        missing_years=[
+            year
+            for year, fund_year in fund_years.items()
+            if fund_year is None
+        ]
     )
 
-    if transactions.empty:
+
+def get_lots(fund: Fund) -> pd.DataFrame:
+    """Return the remaining lots of a fund with their Vorabpauschalen."""
+
+    return add_vorabpauschalen(
+        get_remaining_buys(fund.transactions),
+        fund.vorabpauschale_by_year
+    )
+
+
+def show_vorabpauschale_warning(fund: Fund) -> None:
+    """Warn if the result lacks a part of the Vorabpauschalen."""
+
+    if fund.missing_years:
+
+        years = join_words([str(year) for year in fund.missing_years])
 
         st.warning(
-            f"Keine Transaktionen für {asset} gefunden."
+            f"Bei {fund.isin} fehlen noch die Kurse für {years}. Bis du sie "
+            f"bei den Fondsdaten einträgst, rechnet die App dort ohne "
+            f"Vorabpauschale."
         )
 
-    else:
+    if get_remaining_buys(fund.transactions)["date"].isna().any():
 
-        (
-            index,
-            remaining_shares,
-            fraction_remaining,
-            fraction_sold
-        ) = find_first_remaining_buy(
-            transactions
-        )
-
-        remaining_buys = get_remaining_buys(
-            transactions
-        )
-
-        (
-            total_shares,
-            total_cost,
-            average_price
-        ) = calculate_position_cost(
-            remaining_buys
+        st.warning(
+            f"Ohne Kaufdatum lässt sich die Vorabpauschale von {fund.isin} "
+            f"nicht berechnen, das Ergebnis berücksichtigt sie deshalb "
+            f"nicht. Die CSV braucht dafür eine Spalte date im Format "
+            f"JJJJ-MM-TT."
         )
 
 
-        # ----------------------------------------------------
-        # POSITION
-        # ----------------------------------------------------
+# ------------------------------------------------------------
+# SALE OF ONE FUND
+# ------------------------------------------------------------
 
-        st.header("Aktuelle Position")
+def show_sale_page(trades: pd.DataFrame, settings: Settings) -> None:
+    """Show how many shares of one fund use up the Freistellungsauftrag."""
 
-        col1, col2, col3 = st.columns(3)
+    funds = list_funds(trades)
 
-        with col1:
-            st.metric(
-                "Anteile",
-                f"{total_shares:.6f}"
-            )
+    col1, col2, col3 = st.columns([5, 3, 4], vertical_alignment="bottom")
 
-        with col2:
-            st.metric(
-                "Anschaffungskosten",
-                f"{total_cost:.2f} €"
-            )
+    with col1:
+        isin = read_isin(funds)
 
-        with col3:
-            st.metric(
-                "Ø Kaufpreis",
-                f"{average_price:.4f} €"
-            )
-
-
-        # ----------------------------------------------------
-        # CURRENT GAIN
-        # ----------------------------------------------------
-
-        (
-            sale_value,
-            acquisition_cost,
-            gain
-        ) = calculate_sale_gain(
-            remaining_buys,
-            total_shares,
-            current_price
+    with col2:
+        current_price = optional_number_input(
+            "Aktueller Kurs (€)",
+            key=f"current_price_{isin}",
+            min_value=0.0
         )
 
-        st.header("Gesamter aktueller Gewinn")
+    with col3:
+        freistellungsauftrag = read_freistellungsauftrag()
 
-        col1, col2, col3 = st.columns(3)
+    fund = read_fund(
+        isin,
+        filter_asset(trades, isin),
+        settings.sale_year
+    )
 
-        with col1:
-            st.metric(
-                "Verkaufswert",
-                f"{sale_value:.2f} €"
-            )
+    lots = get_lots(fund)
 
-        with col2:
-            st.metric(
-                "Anschaffungskosten",
-                f"{acquisition_cost:.2f} €"
-            )
-
-        with col3:
-            st.metric(
-                "Gewinn",
-                f"{gain:.2f} €"
-            )
-
-
-        # ----------------------------------------------------
-        # FREISTELLUNGSAUFTRAG
-        # ----------------------------------------------------
-
-        (
-            shares_to_sell,
-            realized_gain,
-            taxable_gain
-        ) = calculate_shares_to_sell_for_freistellungsauftrag(
-            remaining_buys,
+    # The container keeps the tabs below at the same place in the page.
+    # Otherwise Streamlit switches back to the first tab with every new hint.
+    with st.container():
+        sold_lots = show_result(
+            fund,
+            lots,
             current_price,
             freistellungsauftrag,
-            teilfreistellung_wert
+            settings
         )
 
-        st.header("Freistellungsauftrag")
+    show_details(fund, lots, sold_lots, settings)
 
-        col1, col2, col3 = st.columns(3)
 
-        with col1:
-            st.metric(
-                "Anteile zu verkaufen",
-                f"{shares_to_sell:.6f}"
+def show_result(
+    fund: Fund,
+    lots: pd.DataFrame,
+    current_price: Optional[float],
+    freistellungsauftrag: Optional[float],
+    settings: Settings
+) -> Optional[pd.DataFrame]:
+    """
+    Show the proposed sale and the gain of the whole position.
+
+    Returns the part of each lot to sell, or None without a proposal.
+    """
+
+    if lots["shares"].sum() < MIN_SHARES:
+        st.info("Von diesem Fonds hast du laut CSV keine Anteile mehr.")
+        return None
+
+    show_missing_inputs(lots, current_price, freistellungsauftrag)
+
+    if not current_price or lots["price"].isna().any():
+        return None
+
+    sold_lots = None
+
+    if freistellungsauftrag is not None:
+        sold_lots = show_proposal(
+            fund,
+            lots,
+            current_price,
+            freistellungsauftrag,
+            settings
+        )
+
+    show_position(lots, current_price)
+
+    return sold_lots
+
+
+def show_missing_inputs(
+    lots: pd.DataFrame,
+    current_price: Optional[float],
+    freistellungsauftrag: Optional[float]
+) -> None:
+    """Name the inputs without which there is no proposal."""
+
+    missing_inputs = [
+        f"Preis für {describe_lot(lot)}"
+        for _, lot in lots[lots["price"].isna()].iterrows()
+    ]
+
+    if not current_price:
+        missing_inputs.append("Aktueller Kurs")
+
+    if freistellungsauftrag is None:
+        missing_inputs.append("Verbleibender Freistellungsauftrag")
+
+    if not missing_inputs:
+        return
+
+    st.info(
+        f"Für den Verkaufsvorschlag fehlt noch: {join_words(missing_inputs)}."
+    )
+
+
+def show_proposal(
+    fund: Fund,
+    lots: pd.DataFrame,
+    current_price: float,
+    freistellungsauftrag: float,
+    settings: Settings
+) -> Optional[pd.DataFrame]:
+    """
+    Show the sale that uses up the Freistellungsauftrag.
+
+    Returns the part of each lot to sell, or None if no sale makes sense.
+    """
+
+    st.markdown("#### Verkaufsvorschlag")
+
+    show_vorabpauschale_warning(fund)
+
+    (
+        shares_to_sell,
+        _,
+        _,
+        taxable_gain
+    ) = calculate_shares_to_sell_for_freistellungsauftrag(
+        lots,
+        current_price,
+        freistellungsauftrag,
+        settings.teilfreistellung,
+        settings.sale_fee
+    )
+
+    if shares_to_sell <= 0:
+
+        st.info(
+            "Der Freistellungsauftrag ist schon ausgeschöpft."
+            if freistellungsauftrag <= 0
+            else "Zu diesem Kurs bringt kein Verkauf einen steuerlichen "
+            "Gewinn. Der Freistellungsauftrag lässt sich mit diesem Fonds "
+            "deshalb gerade nicht nutzen."
+        )
+
+        return None
+
+    total_shares = lots["shares"].sum()
+
+    col1, col2 = st.columns(2)
+
+    with col1, st.container(border=True):
+
+        show_main_number(
+            "Anteile zu verkaufen",
+            format_shares(shares_to_sell),
+            "alle Anteile im Depot"
+            if shares_to_sell > total_shares - MIN_SHARES
+            else f"von {format_shares(total_shares)} im Depot"
+        )
+
+        show_metrics(
+            {
+                "Verkaufswert": format_euro(shares_to_sell * current_price),
+                "Steuerlicher Gewinn": format_euro(taxable_gain)
+            },
+            columns=2
+        )
+
+        st.progress(
+            round(min(1.0, taxable_gain / freistellungsauftrag), 2),
+            text=(
+                f"{format_euro(taxable_gain)} von "
+                f"{format_euro(freistellungsauftrag)} "
+                f"Freistellungsauftrag genutzt"
+            )
+        )
+
+        st.caption(
+            f"Danach bleiben "
+            f"{format_euro(max(0.0, freistellungsauftrag - taxable_gain))} "
+            f"übrig."
+        )
+
+    with col2, st.container(border=True):
+        show_statement(lots, shares_to_sell, current_price, settings)
+
+    show_earlier_sales_hint(fund.transactions, settings.sale_year)
+
+    show_losing_lots_hint(lots, shares_to_sell, current_price, settings)
+
+    show_january_hint(fund, settings)
+
+    return add_taxable_gain(
+        get_sold_lots(lots, shares_to_sell),
+        current_price,
+        settings.teilfreistellung
+    )
+
+
+def show_statement(
+    lots: pd.DataFrame,
+    shares_to_sell: float,
+    current_price: float,
+    settings: Settings
+) -> None:
+    """Show the proposed sale step by step, like the broker's statement."""
+
+    (
+        sale_value,
+        acquisition_cost,
+        vorabpauschalen,
+        gain
+    ) = calculate_sale_gain(
+        lots,
+        shares_to_sell,
+        current_price,
+        settings.sale_fee
+    )
+
+    teilfreistellung = settings.teilfreistellung
+
+    taxable_gain = calculate_taxable_gain(
+        gain,
+        vorabpauschalen,
+        teilfreistellung
+    )
+
+    steps = {
+        "Verkaufswert": sale_value,
+        "Anschaffungskosten": -acquisition_cost,
+        "Gebühr": -settings.sale_fee,
+        "Bruttogewinn": gain,
+        f"Teilfreistellung ({format_percent(teilfreistellung)})": (
+            -gain * teilfreistellung
+        ),
+        "Abzug der Vorabpauschalen": (
+            -vorabpauschalen * (1 - teilfreistellung)
+        ),
+        "Steuerlicher Gewinn": taxable_gain
+    }
+
+    totals = ("Bruttogewinn", "Steuerlicher Gewinn")
+
+    rows = [
+        f"| **{label}** | **{format_euro(amount)}** |"
+        if label in totals
+        else f"| {label} | {format_euro(amount)} |"
+        for label, amount in steps.items()
+    ]
+
+    st.markdown(
+        "\n".join(["| Rechenweg | Betrag |", "|:---|---:|", *rows])
+    )
+
+
+def show_earlier_sales_hint(
+    transactions: pd.DataFrame,
+    sale_year: int
+) -> None:
+    """Point out that the proposal comes on top of sales in the same year."""
+
+    sales = transactions[
+        (transactions["type"] == "SELL")
+        & (transactions["date"].dt.year == sale_year)
+    ]
+
+    if sales.empty:
+        return
+
+    sale_value = (sales["shares"].abs() * sales["price"]).sum()
+
+    st.info(
+        f"Die CSV enthält für {sale_year} schon Verkäufe dieses Fonds über "
+        f"{format_euro(sale_value)}. Der Vorschlag kommt dazu. Trag oben "
+        f"deshalb den Freistellungsauftrag ein, der danach noch übrig ist."
+    )
+
+
+def show_losing_lots_hint(
+    lots: pd.DataFrame,
+    shares_to_sell: float,
+    current_price: float,
+    settings: Settings
+) -> None:
+    """Point out that a smaller sale would use more of the allowance."""
+
+    most_profitable_lots = get_most_profitable_lots(
+        lots,
+        current_price,
+        sale_fee=settings.sale_fee
+    )
+
+    shares = most_profitable_lots["shares"].sum()
+
+    # The tolerance covers rounding errors.
+    if shares_to_sell <= shares + MIN_SHARES:
+        return
+
+    _, _, vorabpauschalen, gain = calculate_sale_gain(
+        most_profitable_lots,
+        shares,
+        current_price,
+        settings.sale_fee
+    )
+
+    taxable_gain = calculate_taxable_gain(
+        gain,
+        vorabpauschalen,
+        settings.teilfreistellung
+    )
+
+    st.info(
+        f"Auch alle Anteile zusammen schöpfen den Freistellungsauftrag "
+        f"nicht aus. Deine neuesten Käufe liegen zusammen im Minus und "
+        f"senken den steuerlichen Gewinn. Am höchsten wäre er mit "
+        f"{format_shares(shares)} Anteilen, nämlich "
+        f"{format_euro(taxable_gain)}."
+    )
+
+
+def show_january_hint(fund: Fund, settings: Settings) -> None:
+    """
+    Point out a Vorabpauschale that is still to be charged.
+
+    The broker charges it in January against the allowance of the sale year.
+    """
+
+    if date.today() >= date(settings.sale_year, 2, 1):
+        return
+
+    last_year = settings.sale_year - 1
+
+    taxable_total = calculate_yearly_totals(
+        fund.transactions,
+        fund.vorabpauschale_by_year
+    ).get(last_year, 0.0) * (1 - settings.teilfreistellung)
+
+    if taxable_total <= 0:
+        return
+
+    st.info(
+        f"Die Vorabpauschale dieses Fonds für {last_year} verbraucht im "
+        f"Januar {settings.sale_year} selbst {format_euro(taxable_total)} "
+        f"Freistellungsauftrag. Zieh diesen Betrag oben ab, solange dein "
+        f"Broker ihn noch nicht verrechnet hat."
+    )
+
+
+def show_position(lots: pd.DataFrame, current_price: float) -> None:
+    """Show all remaining shares and their gain, without the fee."""
+
+    total_shares, _, average_price = calculate_position_cost(lots)
+
+    (
+        total_value,
+        acquisition_cost,
+        vorabpauschalen,
+        gain
+    ) = calculate_sale_gain(lots, total_shares, current_price)
+
+    col1, col2 = st.columns([2, 5])
+
+    with col1:
+
+        st.markdown("#### Aktuelle Position")
+
+        with st.container(border=True):
+            show_metrics(
+                {
+                    "Anteile": format_shares(total_shares),
+                    "Ø Kaufpreis": format_euro(average_price, 4)
+                },
+                columns=1
             )
 
-        with col2:
-            st.metric(
-                "Verkaufswert",
-                f"{shares_to_sell * current_price:.2f} €"
+    with col2:
+
+        st.markdown("#### Gesamter aktueller Gewinn")
+
+        with st.container(border=True):
+            show_metrics(
+                {
+                    "Wert aller Anteile (€)": format_euro(total_value),
+                    "Anschaffungskosten": format_euro(acquisition_cost),
+                    "Gewinn": format_euro(gain),
+                    "Vorabpauschalen": format_euro(vorabpauschalen),
+                    "Gewinn abzüglich Vorabpauschalen": format_euro(
+                        gain - vorabpauschalen
+                    )
+                },
+                columns=3
             )
 
-        with col3:
-            st.metric(
-                "Steuerlicher Gewinn",
-                f"{taxable_gain:.2f} €"
-            )
+
+# ------------------------------------------------------------
+# DETAILS OF ONE FUND
+# ------------------------------------------------------------
+
+def show_details(
+    fund: Fund,
+    lots: pd.DataFrame,
+    sold_lots: Optional[pd.DataFrame],
+    settings: Settings
+) -> None:
+    """Show the tables behind the result."""
+
+    lots_tab, vorabpauschale_tab, transactions_tab = st.tabs(
+        ["Kauf-Lots", "Vorabpauschale", "Transaktionen"]
+    )
+
+    with lots_tab:
+        show_lots(lots, sold_lots, settings)
+
+    with vorabpauschale_tab:
+        show_yearly_totals(fund, settings.teilfreistellung)
+
+    with transactions_tab:
+        show_transactions(fund.transactions)
 
 
+def show_lots(
+    lots: pd.DataFrame,
+    sold_lots: Optional[pd.DataFrame],
+    settings: Settings
+) -> None:
+    """Show the remaining lots and what the proposed sale takes from them."""
+
+    if lots.empty:
+        st.write("Es sind keine Anteile mehr übrig.")
+        return
+
+    table = pd.DataFrame({
+        "Kaufdatum": lots["date"],
+        "Art": lots["type"].replace(TYPE_NAMES),
+        "Preis (€)": lots["price"],
+        "Vorabpauschalen je Anteil (€)": lots["vorabpauschalen"],
+        "Anteile": lots["shares"]
+    })
+
+    decimals = {
+        "Preis (€)": 4,
+        "Vorabpauschalen je Anteil (€)": 4,
+        "Anteile": 6
+    }
+
+    dash_columns = ["Preis (€)", "Vorabpauschalen je Anteil (€)"]
+
+    if sold_lots is None:
+        show_table(table, decimals, dash_columns)
+        return
+
+    show_table(
+        table.assign(**{
+            "Davon verkaufen": sold_lots["shares"],
+            "Steuerlicher Gewinn (€)": sold_lots["taxable_gain"]
+        }),
+        {
+            **decimals,
+            "Davon verkaufen": 6,
+            "Steuerlicher Gewinn (€)": 2
+        },
+        [*dash_columns, "Davon verkaufen", "Steuerlicher Gewinn (€)"]
+    )
+
+    show_lots_note(lots, settings)
+
+
+def show_lots_note(lots: pd.DataFrame, settings: Settings) -> None:
+    """Explain the table of the lots."""
+
+    fee_effect = settings.sale_fee * (1 - settings.teilfreistellung)
+
+    fee_note = (
+        f" Die Gebühr gilt für den ganzen Verkauf und ist hier nicht "
+        f"aufgeteilt, sie senkt den steuerlichen Gewinn um "
+        f"{format_euro(fee_effect)}."
+    )
+
+    merger_note = " Den Preis eines MERGER änderst du oben bei den Fondsdaten."
+
+    st.caption(
+        "Die ältesten Käufe werden zuerst verkauft (FIFO)."
+        + (fee_note if settings.sale_fee > 0 else "")
+        + (merger_note if "MERGER" in lots["type"].tolist() else "")
+    )
+
+
+def show_yearly_totals(fund: Fund, teilfreistellung: float) -> None:
+    """Show the Vorabpauschale of each year for comparison with the broker."""
+
+    if not fund.vorabpauschale_by_year:
         st.write(
-            f"Realisierter Gewinn: "
-            f"**{realized_gain:.2f} €**"
+            "Für diese Anteile ist noch keine Vorabpauschale berechnet."
         )
+        return
+
+    totals = calculate_yearly_totals(
+        fund.transactions,
+        fund.vorabpauschale_by_year
+    )
+
+    show_table(
+        pd.DataFrame({
+            "Jahr": [str(year) for year in totals],
+            "Vorabpauschale je Anteil (€)": list(
+                fund.vorabpauschale_by_year.values()
+            ),
+            "Gesamte Vorabpauschale (€)": list(totals.values()),
+            "Davon steuerpflichtig (€)": [
+                total * (1 - teilfreistellung)
+                for total in totals.values()
+            ]
+        }),
+        {
+            "Vorabpauschale je Anteil (€)": 4,
+            "Gesamte Vorabpauschale (€)": 2,
+            "Davon steuerpflichtig (€)": 2
+        }
+    )
+
+    st.caption(
+        "Berechnet für alle Anteile, die am jeweiligen Jahresende im Depot "
+        "waren. Der steuerpflichtige Teil sollte zur Abrechnung deines "
+        "Brokers passen."
+    )
 
 
-        # ----------------------------------------------------
-        # REMAINING PURCHASES
-        # ----------------------------------------------------
+def show_transactions(transactions: pd.DataFrame) -> None:
+    """Show the purchases, mergers and sales of a fund."""
 
-        with st.expander("Verbleibende Kauf-Lots"):
-
-            st.dataframe(
-                remaining_buys,
-                use_container_width=True
-            )
+    show_table(
+        pd.DataFrame({
+            "Datum": transactions["date"],
+            "Art": transactions["type"].replace(TYPE_NAMES),
+            "Anteile": transactions["shares"],
+            "Preis (€)": transactions["price"]
+        }),
+        {
+            "Anteile": 6,
+            "Preis (€)": 4
+        },
+        dash_columns=["Preis (€)"]
+    )
 
 
 # ------------------------------------------------------------
 # REBALANCING
 # ------------------------------------------------------------
 
-if rebalancing:
+ETF_DEFAULTS: List[EtfInput] = [
+    {
+        "ISIN": "IE0009DRDY20",
+        "Kurs": 40.660,
+        "Zielgewicht": 70.0
+    },
+    {
+        "ISIN": "LU2300295123",
+        "Kurs": 24.270,
+        "Zielgewicht": 30.0
+    }
+]
 
-    st.header("Rebalancing")
+EMPTY_ETF: EtfInput = {
+    "ISIN": "",
+    "Kurs": 0.0,
+    "Zielgewicht": 0.0
+}
+
+
+def show_rebalancing_page(trades: pd.DataFrame, settings: Settings) -> None:
+    """Show how to reach the target weights and use the allowance."""
+
+    owned_funds = list_funds(trades)
+
+    col1, col2 = st.columns(2, vertical_alignment="bottom")
+
+    with col1:
+        freistellungsauftrag = read_freistellungsauftrag()
+
+    with col2:
+        etf_count = st.number_input(
+            "Wie viele ETFs stehen zur Verfügung?",
+            min_value=1,
+            max_value=20,
+            step=1,
+            key=prepare_input("anzahl_etfs", 2)
+        )
+
+    etfs = [read_etf(number) for number in range(int(etf_count))]
+
+    show_etf_hints(etfs, owned_funds.index.tolist())
+
+    names = {
+        etf["ISIN"]: get_fund_name(etf["ISIN"], owned_funds)
+        for etf in etfs
+        if etf["ISIN"]
+    }
+
+    funds = {
+        isin: read_fund(
+            isin,
+            filter_asset(trades, isin),
+            settings.sale_year,
+            title=f"Fondsdaten {name}"
+        )
+        for isin, name in names.items()
+    }
+
+    if freistellungsauftrag is None:
+        st.info(
+            "Für das Rebalancing fehlt noch: "
+            "Verbleibender Freistellungsauftrag."
+        )
+        return
+
+    for fund in funds.values():
+        show_vorabpauschale_warning(fund)
 
     try:
-
-        (
-            portfolio,
-            portfolio_wert,
-            kaufvolumen,
-            verkaufsvolumen,
-            realisierter_gewinn,
-            steuerlicher_gewinn,
-            fsa_genutzt,
-            fsa_rest
-        ) = calculate_portfolio_rebalancing(
-            etf_daten,
-            csv_file,
+        show_rebalancing(
+            etfs,
+            names,
+            funds,
             freistellungsauftrag,
-            teilfreistellung_wert
+            settings
         )
 
-        # ----------------------------------------------------
-        # PORTFOLIO
-        # ----------------------------------------------------
+    except ValueError as error:
+        st.warning(str(error))
 
-        st.subheader("Aktuelles Portfolio")
 
-        col1, col2 = st.columns(2)
+def read_etf(number: int) -> EtfInput:
+    """Ask for one ETF of the portfolio."""
 
-        with col1:
-            st.metric(
-                "Gesamtwert",
-                f"{portfolio_wert:.2f} €"
-            )
+    defaults = (
+        ETF_DEFAULTS[number]
+        if number < len(ETF_DEFAULTS)
+        else EMPTY_ETF
+    )
 
-        with col2:
-            st.metric(
-                "Anzahl ETFs",
-                len(portfolio)
-            )
+    # The labels of the first row are enough.
+    label_visibility: Literal["visible", "collapsed"] = (
+        "visible" if number == 0 else "collapsed"
+    )
 
-        # ----------------------------------------------------
-        # ALLOCATION
-        # ----------------------------------------------------
+    col1, col2, col3 = st.columns(3)
 
-        st.subheader("Portfolio-Allokation")
-
-        st.dataframe(
-            portfolio[
-                [
-                    "ISIN",
-                    "Aktueller Wert",
-                    "Aktuelles Gewicht (%)",
-                    "Zielgewicht (%)",
-                    "Zielwert"
-                ]
-            ],
-            use_container_width=True
+    with col1:
+        isin = st.text_input(
+            "ISIN",
+            key=prepare_input(f"isin_{number}", defaults["ISIN"]),
+            label_visibility=label_visibility
         )
 
-        # ----------------------------------------------------
-        # TRADING
-        # ----------------------------------------------------
-
-        st.subheader("Rebalancing-Empfehlung")
-
-        st.dataframe(
-            portfolio[
-                [
-                    "ISIN",
-                    "Handlung",
-                    "Anteile verkaufen",
-                    "Anteile kaufen",
-                    "Verkaufswert"
-                ]
-            ],
-            use_container_width=True
+    with col2:
+        price = st.number_input(
+            "Kurs pro Anteil (€)",
+            min_value=0.0,
+            step=0.01,
+            format=PRICE_FORMAT,
+            key=prepare_input(f"wert_{number}", defaults["Kurs"]),
+            label_visibility=label_visibility
         )
 
-        # ----------------------------------------------------
-        # TAX
-        # ----------------------------------------------------
+    with col3:
+        target_weight = st.number_input(
+            "Zielgewicht (%)",
+            min_value=0.0,
+            max_value=100.0,
+            step=1.0,
+            key=prepare_input(f"gewicht_{number}", defaults["Zielgewicht"]),
+            label_visibility=label_visibility
+        )
 
-        st.subheader("Steuerliche Auswirkungen")
+    return {
+        "ISIN": isin.strip().upper(),
+        "Kurs": price,
+        "Zielgewicht": target_weight
+    }
 
-        col1, col2, col3 = st.columns(3)
 
-        with col1:
-            st.metric(
-                "Realisierter Gewinn",
-                f"{realisierter_gewinn:.2f} €"
-            )
+def show_etf_hints(
+    etfs: Sequence[EtfInput],
+    owned_isins: Sequence[str]
+) -> None:
+    """Point out ETFs without shares and weights that are not 100 percent."""
 
-        with col2:
-            st.metric(
-                "Steuerlicher Gewinn",
-                f"{steuerlicher_gewinn:.2f} €"
-            )
+    unknown_isins = [
+        etf["ISIN"]
+        for etf in etfs
+        if etf["ISIN"] and etf["ISIN"] not in owned_isins
+    ]
 
-        with col3:
-            st.metric(
-                "Verkaufsvolumen",
-                f"{verkaufsvolumen:.2f} €"
-            )
+    if unknown_isins:
+        st.caption(
+            f"Nicht in deinen Transaktionen, zählt als 0 Anteile: "
+            f"{join_words(unknown_isins)}."
+        )
 
-        col1, col2, col3 = st.columns(3)
+    total_weight = sum(etf["Zielgewicht"] for etf in etfs)
 
-        cols = st.columns(len(portfolio)+2)
+    if total_weight > 0 and not math.isclose(total_weight, 100):
+        st.caption(
+            f"Die Zielgewichte ergeben zusammen "
+            f"{format_number(total_weight)} %. "
+            f"Die App rechnet sie auf 100 % um."
+        )
 
-        for i, (_, row) in enumerate(portfolio.iterrows()):
-            with cols[i]:
-                st.metric(
-                    label=f"Gewicht ETF {i+1}",
-                    value=f"{row['Zielgewicht (%)']:.2f} %"
+
+def show_rebalancing(
+    etfs: Sequence[EtfInput],
+    names: Mapping[str, str],
+    funds: Mapping[str, Fund],
+    freistellungsauftrag: float,
+    settings: Settings
+) -> None:
+    """Show the orders for the target weights and their tax effect."""
+
+    (
+        portfolio,
+        portfolio_value,
+        purchase_volume,
+        sale_volume,
+        gain,
+        taxable_gain,
+        used_allowance,
+        remaining_allowance
+    ) = calculate_portfolio_rebalancing(
+        etfs,
+        {isin: fund.transactions for isin, fund in funds.items()},
+        freistellungsauftrag,
+        settings.teilfreistellung,
+        {isin: fund.vorabpauschale_by_year for isin, fund in funds.items()},
+        settings.sale_fee
+    )
+
+    etf_names = portfolio["ISIN"].map(names)
+
+    st.markdown("#### Rebalancing-Empfehlung")
+
+    show_table(
+        pd.DataFrame({
+            "ETF": etf_names,
+            "Handlung": portfolio["Handlung"],
+            "Anteile verkaufen": portfolio["Anteile verkaufen"],
+            "Anteile kaufen": portfolio["Anteile kaufen"],
+            "Verkaufswert (€)": portfolio["Verkaufswert"]
+        }),
+        {
+            "Anteile verkaufen": 6,
+            "Anteile kaufen": 6,
+            "Verkaufswert (€)": 2
+        },
+        dash_columns=[
+            "Anteile verkaufen",
+            "Anteile kaufen",
+            "Verkaufswert (€)"
+        ]
+    )
+
+    with st.container(border=True):
+
+        show_metrics(
+            {
+                "Verkaufsvolumen": format_euro(sale_volume),
+                "Kaufvolumen": format_euro(purchase_volume),
+                "Realisierter Gewinn": format_euro(gain),
+                "Vorabpauschalen": format_euro(
+                    portfolio["Vorabpauschalen"].sum()
+                ),
+                "Steuerlicher Gewinn": format_euro(taxable_gain),
+                "Freistellungsauftrag genutzt": format_euro(used_allowance),
+                "Freistellungsauftrag übrig": format_euro(
+                    remaining_allowance
                 )
+            },
+            columns=4
+        )
 
-        with cols[-2]:
-            st.metric(
-                "Freistellungsauftrag genutzt",
-                f"{fsa_genutzt:.2f} €"
-            )
+    st.markdown("#### Portfolio-Allokation")
 
-        with cols[-1]:
-            st.metric(
-                "Verbleibender Freistellungsauftrag",
-                f"{fsa_rest:.2f} €"
-            )
+    show_table(
+        pd.DataFrame({
+            "ETF": etf_names,
+            "Aktueller Wert (€)": portfolio["Aktueller Wert"],
+            "Aktuelles Gewicht (%)": portfolio["Aktuelles Gewicht (%)"],
+            "Zielgewicht (%)": portfolio["Zielgewicht (%)"],
+            "Zielwert (€)": portfolio["Zielwert"]
+        }),
+        {
+            "Aktueller Wert (€)": 2,
+            "Aktuelles Gewicht (%)": 2,
+            "Zielgewicht (%)": 2,
+            "Zielwert (€)": 2
+        }
+    )
 
-    except ValueError as e:
+    st.caption(f"Gesamtwert des Portfolios: {format_euro(portfolio_value)}")
 
-        st.warning(str(e))
+
+# ------------------------------------------------------------
+# PAGE
+# ------------------------------------------------------------
+
+def show_welcome() -> None:
+    """Explain the steps while there are no transactions."""
+
+    with st.container(border=True):
+        st.markdown(
+            "**So geht es**\n"
+            "1. Lade links die Transaktions-CSV von Trade Republic hoch. "
+            "Hast du deine Daten schon einmal exportiert, nimm die "
+            "JSON-Datei.\n"
+            "2. Wähle den Fonds und trag den aktuellen Kurs und deinen "
+            "verbleibenden Freistellungsauftrag ein.\n"
+            "3. Lies ab, wie viele Anteile du verkaufen kannst."
+        )
+
+
+def main() -> None:
+    """Show data and settings on the left and the calculation beside them."""
+
+    st.set_page_config(
+        page_title="ETF Steuerrechner",
+        layout="wide",
+        initial_sidebar_state="expanded"
+    )
+
+    st.markdown(STYLE, unsafe_allow_html=True)
+
+    remember_inputs()
+
+    with st.sidebar:
+        st.header("Daten")
+        trades = read_trades()
+        export_area = st.container()
+
+    st.title("ETF Steuerrechner")
+
+    st.write(
+        "Berechnet, wie viele Anteile du verkaufen kannst, um deinen "
+        "Freistellungsauftrag auszunutzen."
+    )
+
+    if trades is None:
+        show_welcome()
+        return
+
+    with st.sidebar:
+        st.header("Einstellungen")
+        settings = read_settings()
+
+    rebalancing = st.radio(
+        "Berechnung",
+        options=[False, True],
+        format_func=lambda value: (
+            "Rebalancing" if value else "Verkauf eines Fonds"
+        ),
+        key=prepare_choice("rebalancing", [False, True]),
+        horizontal=True,
+        label_visibility="collapsed"
+    )
+
+    if rebalancing:
+        show_rebalancing_page(trades, settings)
+    else:
+        show_sale_page(trades, settings)
+
+    # Last, so that the file contains all inputs of this run.
+    with export_area:
+        show_export(trades)
+
+
+if __name__ == "__main__":
+    main()
