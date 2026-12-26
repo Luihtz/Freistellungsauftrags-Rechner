@@ -5,11 +5,16 @@
 2. Eine mögliche Beispieldatei sieht so aus:
 
 	```
-	type,symbol,shares,price
-	BUY,IE00BK5BQT80,50.000000,150.000000
-	BUY,IE00BK5BQT80,30.000000,160.000000
-	SELL,IE00BK5BQT80,-20.000000,170.000000
-	BUY,IE00BK5BQT80,20.500000,165.000000
+	date,type,name,symbol,shares,price
+	2022-07-01,BUY,Testfonds Welt (Acc),XXTESTWELT06,25.000000,68.000000
+	2023-07-03,BUY,Testfonds Welt (Acc),XXTESTWELT06,20.000000,86.000000
+	2024-01-15,BUY,Testfonds Dividende (Dist),XXTESTDIVI06,20.000000,50.000000
+	2024-03-15,SELL,Testfonds Welt (Acc),XXTESTWELT06,-10.000000,98.500000
+	2024-04-02,BUY,Testfonds Welt (Acc),XXTESTWELT06,20.000000,98.000000
+	2025-07-01,BUY,Testfonds Welt (Acc),XXTESTWELT06,30.000000,101.780000
+	2025-07-01,BUY,Testfonds Dividende (Dist),XXTESTDIVI06,10.000000,55.000000
+	2026-03-02,BUY,Testfonds Dividende (Dist),XXTESTDIVI06,10.000000,62.000000
+
 	```
 
   Kopiere als Beispiel diese Datei. Die Datei sollte dann aussehen, wie in "testdata.csv".
