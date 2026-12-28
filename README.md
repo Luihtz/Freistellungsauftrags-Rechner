@@ -15,6 +15,22 @@ Eine kleine App zur optimalen Ausnutzung des Freistellungsauftrags mit Rebalanci
 - Rebalancing Optionen mit Nutzung des verbleibenden Freistellungsauftrags
 - Export aller Eingaben und Transaktionen in eine Datei, die sich später wieder importieren lässt
 
+## Im Browser öffnen
+
+Die Anwendung läuft auch als Webseite: https://luihtz.github.io/Freistellungsauftrags-Rechner/
+
+Python brauchst du dafür nicht. Die Abschnitte „Voraussetzungen“ bis „Anwendung starten“ gelten nur für den Start auf deinem eigenen Rechner.
+
+- **Start:** Der Browser lädt Python und Streamlit selbst (über [stlite](https://github.com/whitphx/stlite), rund 30 MB). Das dauert etwa 10 Sekunden, beim ersten Mal je nach Verbindung länger.
+- **Deine Daten:** Die CSV wird nur in deinem Browser gelesen und nirgendwohin hochgeladen.
+- **Eingaben sichern:** Beim Neuladen oder Schließen der Seite gehen sie verloren. Speichere sie vorher mit „Alle Daten exportieren“.
+
+### Webseite ändern
+
+Die Seite steht in `index.html` und lädt die Python-Dateien, die daneben liegen. Änderst du den Python-Code auf GitHub, erscheint die neue Version nach einigen Minuten von selbst. Kommt eine Python-Datei oder ein Paket dazu, trage es zusätzlich in `index.html` ein, unter `files` oder `requirements`.
+
+Zum Testen auf deinem Rechner starte im Projektordner `python -m http.server` und öffne http://localhost:8000. Ein Doppelklick auf `index.html` reicht nicht, weil der Browser die Python-Dateien dann nicht laden darf.
+
 ## Voraussetzungen
 
 - Python 3.9 oder neuer (empfohlen)
@@ -141,6 +157,7 @@ Beispiel für eine minimale Projektstruktur:
 
 ```text
 projektordner/
+├── index.html
 ├── main.py
 ├── vorabpauschale.py
 ├── saved_data.py
@@ -154,6 +171,9 @@ projektordner/
 - Prüfe, ob du im richtigen Ordner bist.
 - Prüfe, ob die Datei tatsächlich `main.py` heißt.
 - Installiere die Abhängigkeiten mit `pip install pandas streamlit`.
+
+**Die Webseite lädt nicht**
+- Prüfe, ob ein Werbeblocker oder dein Netzwerk `cdn.jsdelivr.net`, `pypi.org` oder `files.pythonhosted.org` sperrt. Von dort kommen Python und die Pakete.
 
 **Ein Fonds fehlt in der Liste**
 - Prüfe, ob die CSV Käufe dieses Fonds enthält und in der Spalte `symbol` seine ISIN steht.
