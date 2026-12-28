@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ETF Steuerrechner</title>
+
+    <!-- Design of stlite, which is Streamlit for the browser.
+         Use the same version here and in the import below. -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css"
+    />
+  </head>
+  <body>
+    <!-- The app replaces this text as soon as stlite is loaded -->
+    <div id="root">
+      <p>Der Rechner wird geladen …</p>
+    </div>
+
+    <script type="module">
+      import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
+
+      mount(
+        {
+          // Same as "streamlit run main.py"
+          entrypoint: "main.py",
+
+          // Same as "pip install pandas"
+          requirements: ["pandas"],
+
+          // Every Python file the app consists of, read from this folder
+          files: {
+            "main.py": { url: "./main.py" },
+            "saved_data.py": { url: "./saved_data.py" },
+            "vorabpauschale.py": { url: "./vorabpauschale.py" },
+          },
+        },
+        document.getElementById("root"),
+      );
+    </script>
+  </body>
+</html>
