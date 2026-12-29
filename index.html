@@ -29,9 +29,11 @@
           // Same as "pip install pandas"
           requirements: ["pandas"],
 
-          // Every Python file the app consists of, read from this folder
+          // Every file the app consists of, read from this folder
           files: {
             "main.py": { url: "./main.py" },
+            "fund_prices.json": { url: "./fund_prices.json" },
+            "fund_prices.py": { url: "./fund_prices.py" },
             "saved_data.py": { url: "./saved_data.py" },
             "vorabpauschale.py": { url: "./vorabpauschale.py" },
           },

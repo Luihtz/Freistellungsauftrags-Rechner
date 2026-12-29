@@ -10,6 +10,7 @@ Eine kleine App zur optimalen Ausnutzung des Freistellungsauftrags mit Rebalanci
 - Berechnung des verbleibenden ETF-Bestands, der gesamten Anschaffungskosten und des durchschnittlichen Kaufpreises
 - Schätzung der zu verkaufenden Anteile zur Nutzung des verbleibenden Freistellungsauftrags
 - Abzug der Vorabpauschalen vom steuerpflichtigen Gewinn, damit sie nicht doppelt besteuert werden
+- Automatische Jahreskurse für die Vorabpauschale, bisher für den Vanguard FTSE Global All-Cap (thesaurierend)
 - Abzug der Gebühr, die dein Broker beim Verkauf berechnet
 - Rechenweg des Verkaufs Schritt für Schritt, zum Vergleich mit der Abrechnung deines Brokers
 - Rebalancing Optionen mit Nutzung des verbleibenden Freistellungsauftrags
@@ -27,7 +28,7 @@ Python brauchst du dafür nicht. Die Abschnitte „Voraussetzungen“ bis „Anw
 
 ### Webseite ändern
 
-Die Seite steht in `index.html` und lädt die Python-Dateien, die daneben liegen. Änderst du den Python-Code auf GitHub, erscheint die neue Version nach einigen Minuten von selbst. Kommt eine Python-Datei oder ein Paket dazu, trage es zusätzlich in `index.html` ein, unter `files` oder `requirements`.
+Die Seite steht in `index.html` und lädt die Dateien der App, die daneben liegen. Änderst du den Python-Code auf GitHub, erscheint die neue Version nach einigen Minuten von selbst. Braucht die App eine weitere Datei oder ein weiteres Paket, trage es zusätzlich in `index.html` ein, unter `files` oder `requirements`.
 
 Zum Testen auf deinem Rechner starte im Projektordner `python -m http.server` und öffne http://localhost:8000. Ein Doppelklick auf `index.html` reicht nicht, weil der Browser die Python-Dateien dann nicht laden darf.
 
@@ -67,7 +68,7 @@ Links stehen deine Daten und die Einstellungen, rechts davon die Eingaben für d
 3. **Fonds wählen:** Die Liste enthält alle Fonds aus der Datei.
 4. **Aktuellen Kurs und verbleibenden Freistellungsauftrag eingeben:** Den Kurs merkt sich die Anwendung für jeden Fonds einzeln.
 5. **Fondsdaten eintragen:** Der Bereich unter den Eingaben ist aufgeklappt, wenn dort noch etwas fehlt.
-   - Trage für jedes angezeigte Jahr den ersten und letzten Kurs des Fonds ein, bei ausschüttenden Fonds auch die Ausschüttungen je Anteil. Der Basiszins ist vorbelegt.
+   - Trage für jedes angezeigte Jahr den ersten und letzten Kurs des Fonds ein, bei ausschüttenden Fonds auch die Ausschüttungen je Anteil. Der Basiszins ist vorbelegt. Bei Fonds mit [automatischen Jahreskursen](#automatische-jahreskurse) sind auch die Kurse schon eingetragen.
 6. **Ergebnis ablesen:** Der Verkaufsvorschlag nennt die Zahl der Anteile und zeigt, wie viel vom Freistellungsauftrag er nutzt. Daneben steht der Rechenweg. Darunter folgen deine aktuelle Position und ihr gesamter Gewinn. Fehlt noch eine Eingabe, steht dort, welche.
 7. **Details ansehen:** Unten auf der Seite gibt es drei Reiter. „Kauf-Lots“ zeigt auch, welche Anteile verkauft werden, „Vorabpauschale“ die Beträge je Jahr und „Transaktionen“ alle Buchungen des Fonds.
 8. **Rebalancing:** Schalte oben von „Verkauf eines Fonds“ auf „Rebalancing“ um, wenn du mehrere ETFs auf ein Zielgewicht bringen willst.
@@ -118,6 +119,16 @@ Die Vorabpauschale eines Jahres gilt erst am ersten Werktag des Folgejahres als 
 
 **Zum Ausprobieren:** Mit testdata.json ist eine Datei angehängt, die direkt als Test genutzt werden kann. Dort sind bereits alle Einstellungen gespeichert. Alternativ kann testdata.csv genutzt und die Daten für die Vorabpauschale, Freistellungsauftrag und aktueller Kurs manuell eingegeben werden.
 
+### Automatische Jahreskurse
+
+Für den Vanguard FTSE Global All-Cap (thesaurierend, `IE000VAHT5T0`) trägt die App den ersten und letzten Kurs des Jahres selbst ein. Du kannst beide überschreiben. Den aktuellen Kurs für den Verkauf gibst du weiterhin von Hand ein, ebenso die Jahreskurse aller anderen Fonds.
+
+- **Quelle:** Vanguard veröffentlicht den Rücknahmepreis (NAV) in US-Dollar. Er wird mit dem EZB-Kurs desselben Tages in Euro umgerechnet.
+- **Abruf:** GitHub startet `update_fund_prices.py` jeden Dienstag und Anfang Januar täglich. Das Ergebnis steht in `fund_prices.json`, die Webseite übernimmt es nach einigen Minuten. Läuft die App auf deinem Rechner, aktualisierst du die Datei dort mit `python update_fund_prices.py`.
+- **Laufendes Jahr:** Der letzte Kurs steht erst fest, wenn es einen Kurs aus dem neuen Jahr gibt. Bis dahin rechnet die App mit dem neuesten gespeicherten Kurs und weist darauf hin. Der Export enthält diesen vorläufigen Kurs nicht.
+- **Weitere Fonds von Vanguard:** Trage ISIN und Nummer des Fonds in `update_fund_prices.py` unter `VANGUARD_FUNDS` ein. Die Nummer steht in der Adresse der Produktseite, hier `E161`: https://www.vanguard.co.uk/professional/product/etf/equity/E161/ftse-global-all-cap-ucits. Ausschüttungen gibst du weiterhin selbst ein.
+- **Wenn der Abruf scheitert:** Die gespeicherten Kurse bleiben erhalten, und auf GitHub steht unter „Actions“ der Grund. Vanguard hat diese Schnittstelle nicht offiziell dokumentiert, sie kann sich also ändern. Dann trägst du die Kurse wieder von Hand ein.
+
 ### Freistellungsauftrag
 
 Es wird eine Teilfreistellung, welcher manuell ausgewählt werden kann, beim Verkauf der Anteile berücksichtigt.
@@ -145,7 +156,8 @@ Exporte aus früheren Versionen der Anwendung lassen sich weiterhin laden. Umgek
 ## Hinweise und Einschränkungen
 
 - Die Ergebnisse hängen von der Vollständigkeit und korrekten Struktur der CSV-Datei ab.
-- Der eingegebene Kurs ist eine manuelle Eingabe und wird nicht automatisch von einer Börse abgerufen.
+- Der aktuelle Kurs ist eine manuelle Eingabe und wird nicht automatisch von einer Börse abgerufen.
+- Dein Broker kann die Jahreskurse etwas anders in Euro umrechnen. In einem Vergleich (FTSE All-World, Vorabpauschale 2024) betrug der Unterschied 0,1 %.
 - Die Anwendung dient der Orientierung und ersetzt keine Steuerberatung.
 - Berücksichtigt ist nur die Gebühr beim Verkauf. Gebühren beim Kauf liest die Anwendung nicht aus der CSV, sie würden den steuerlichen Gewinn zusätzlich etwas verringern.
 - Prüfe die Ergebnisse und die verwendeten Annahmen vor einer tatsächlichen Verkaufsentscheidung.
@@ -157,10 +169,14 @@ Beispiel für eine minimale Projektstruktur:
 
 ```text
 projektordner/
+├── .github/workflows/update-fund-prices.yml
 ├── index.html
 ├── main.py
 ├── vorabpauschale.py
 ├── saved_data.py
+├── fund_prices.py
+├── fund_prices.json
+├── update_fund_prices.py
 ├── README.md
 └── testdata.csv
 ```
@@ -188,7 +204,7 @@ projektordner/
 
 **Die Vorabpauschale wird nicht berechnet**
 - Prüfe, ob die CSV die Spalte `date` im Format `JJJJ-MM-TT` enthält.
-- Prüfe, ob für alle angezeigten Jahre Kurse eingetragen sind.
+- Prüfe, ob für alle angezeigten Jahre die Kurse und der Basiszins eingetragen sind.
 
 **Die Datei lässt sich nicht laden**
 - Die Meldung unter dem Upload nennt den Grund.

@@ -17,6 +17,7 @@ from typing import (
 import pandas as pd
 import streamlit as st
 
+from fund_prices import FundPrice, YearPrices, load_year_prices
 from saved_data import InputValue, SavedData, create_export, read_export
 from vorabpauschale import (
     BASISZINS_PERCENT,
@@ -1149,12 +1150,18 @@ class Settings:
 
 @dataclass(frozen=True)
 class Fund:
-    """The transactions of a fund including all prices entered by hand."""
+    """
+    The transactions of a fund including all prices entered by hand.
+
+    A provisional price stands in for the last price of a year as long
+    as that is not known.
+    """
 
     isin: str
     transactions: pd.DataFrame
     vorabpauschale_by_year: Dict[int, float]
     missing_years: List[int]
+    provisional_prices: Dict[int, FundPrice]
 
 
 # ------------------------------------------------------------
@@ -1333,7 +1340,8 @@ def optional_number_input(
     default: Optional[float] = None,
     min_value: Optional[float] = None,
     number_format: str = PRICE_FORMAT,
-    help_text: Optional[str] = None
+    help_text: Optional[str] = None,
+    placeholder: Optional[str] = None
 ) -> Optional[float]:
     """Number input that may be empty, which is returned as None."""
 
@@ -1344,7 +1352,8 @@ def optional_number_input(
         step=0.01,
         format=number_format,
         key=prepare_input(key, default),
-        help=help_text
+        help=help_text,
+        placeholder=placeholder
     )
 
 
@@ -1699,9 +1708,58 @@ def get_vorabpauschale_years(lots: pd.DataFrame, sale_year: int) -> List[int]:
     return get_relevant_years(purchase_dates.min().year, sale_year)
 
 
-def read_fund_years(
+def load_automatic_prices(
     isin: str,
     years: Sequence[int]
+) -> Dict[int, YearPrices]:
+    """Return the prices of the given years that nobody has to enter."""
+
+    if not years:
+        return {}
+
+    try:
+        year_prices = load_year_prices(isin)
+
+    except ValueError as error:
+        st.warning(
+            f"Die automatischen Kurse lassen sich nicht laden. {error} "
+            f"Trag die Kurse deshalb von Hand ein."
+        )
+        return {}
+
+    return {
+        year: prices
+        for year, prices in year_prices.items()
+        if year in years
+    }
+
+
+def describe_price(price: FundPrice) -> str:
+    """Name a price with its day, for example "4,3193 € vom 18.08.2026"."""
+
+    return f"{format_euro(price.euro, 4)} vom {price.day:%d.%m.%Y}"
+
+
+def describe_year_prices(year: int, prices: YearPrices) -> str:
+    """Tell which prices of a year were loaded automatically."""
+
+    if prices.is_final:
+        return (
+            f"Automatisch geladen: {describe_price(prices.first)} und "
+            f"{describe_price(prices.last)}."
+        )
+
+    return (
+        f"Automatisch geladen: {describe_price(prices.first)}. Der letzte "
+        f"Kurs {year} steht noch nicht fest. Solange das Feld leer ist, "
+        f"rechnet die App mit {describe_price(prices.last)}."
+    )
+
+
+def read_fund_years(
+    isin: str,
+    years: Sequence[int],
+    automatic_prices: Mapping[int, YearPrices]
 ) -> Dict[int, Optional[FundYear]]:
     """Ask for the figures of a fund in every given year."""
 
@@ -1713,13 +1771,22 @@ def read_fund_years(
         )
 
     return {
-        year: read_fund_year(isin, year)
+        year: read_fund_year(isin, year, automatic_prices.get(year))
         for year in years
     }
 
 
-def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
-    """Show the inputs of one year. Return None while one of them is empty."""
+def read_fund_year(
+    isin: str,
+    year: int,
+    prices: Optional[YearPrices]
+) -> Optional[FundYear]:
+    """
+    Show the inputs of one year. Return None while one of them is empty.
+
+    Automatic prices are filled in, except for a provisional last price.
+    Its input stays empty, so that no exported file keeps it.
+    """
 
     col1, col2, col3, col4 = st.columns(4)
 
@@ -1727,6 +1794,7 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
         first_price = optional_number_input(
             f"Erster Kurs {year} (€)",
             key=f"first_price_{isin}_{year}",
+            default=prices.first.euro if prices else None,
             min_value=0.0001,
             help_text=FIRST_PRICE_HELP
         )
@@ -1735,8 +1803,14 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
         last_price = optional_number_input(
             f"Letzter Kurs {year} (€)",
             key=f"last_price_{isin}_{year}",
+            default=prices.last.euro if prices and prices.is_final else None,
             min_value=0.0001,
-            help_text=PRICE_HELP
+            help_text=PRICE_HELP,
+            placeholder=(
+                f"vorläufig {format_number(prices.last.euro, 4)}"
+                if prices
+                else None
+            )
         )
 
     with col3:
@@ -1756,6 +1830,13 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
             help_text="Vom Bundesfinanzministerium jeden Januar veröffentlicht."
         )
 
+    if prices:
+
+        st.caption(describe_year_prices(year, prices))
+
+        if last_price is None:
+            last_price = prices.last.euro
+
     if (
         basiszins_percent is None
         or first_price is None
@@ -1772,19 +1853,25 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
     )
 
 
-def has_missing_prices(
+def has_missing_inputs(
     isin: str,
     lots_without_price: pd.DataFrame,
-    years: Sequence[int]
+    years: Sequence[int],
+    automatic_prices: Mapping[int, YearPrices]
 ) -> bool:
-    """Tell whether the user still has to enter prices of a fund."""
+    """Tell whether the user still has to enter figures of a fund."""
 
     remembered = get_remembered_inputs()
 
     return any(
         remembered.get(f"{name}_{isin}_{year}") is None
-        for name in ("first_price", "last_price")
+        for name, known_years in (
+            ("first_price", automatic_prices),
+            ("last_price", automatic_prices),
+            ("basiszins", BASISZINS_PERCENT)
+        )
         for year in years
+        if year not in known_years
     ) or any(
         remembered.get(get_lot_price_key(isin, lot)) is None
         and pd.isna(lot["price"])
@@ -1802,7 +1889,7 @@ def read_fund(
     Ask for the prices of a fund that the CSV does not contain.
 
     These are the prices of merged shares, and the first and last price
-    of every year with a Vorabpauschale.
+    of every year with a Vorabpauschale. Some funds have automatic prices.
     """
 
     lots = get_remaining_buys(transactions)
@@ -1817,12 +1904,14 @@ def read_fund(
     ]
 
     if not contents:
-        return Fund(isin, transactions, {}, [])
+        return Fund(isin, transactions, {}, [], {})
+
+    automatic_prices = load_automatic_prices(isin, years)
 
     # Decided once, so that the inputs do not close while the user types.
     expanded = st.session_state.setdefault(
         f"prices_open_{st.session_state['upload_number']}_{isin}_{sale_year}",
-        has_missing_prices(isin, lots_without_price, years)
+        has_missing_inputs(isin, lots_without_price, years, automatic_prices)
     )
 
     with st.expander(
@@ -1836,7 +1925,9 @@ def read_fund(
             lots_without_price
         )
 
-        fund_years = read_fund_years(isin, years)
+        fund_years = read_fund_years(isin, years, automatic_prices)
+
+    remembered = get_remembered_inputs()
 
     return Fund(
         isin,
@@ -1850,7 +1941,13 @@ def read_fund(
             year
             for year, fund_year in fund_years.items()
             if fund_year is None
-        ]
+        ],
+        provisional_prices={
+            year: prices.last
+            for year, prices in automatic_prices.items()
+            if fund_years[year] is not None
+            and remembered[f"last_price_{isin}_{year}"] is None
+        }
     )
 
 
@@ -1864,16 +1961,24 @@ def get_lots(fund: Fund) -> pd.DataFrame:
 
 
 def show_vorabpauschale_warning(fund: Fund) -> None:
-    """Warn if the result lacks a part of the Vorabpauschalen."""
+    """Warn if a part of the Vorabpauschalen is missing or provisional."""
 
     if fund.missing_years:
 
         years = join_words([str(year) for year in fund.missing_years])
 
         st.warning(
-            f"Bei {fund.isin} fehlen noch die Kurse für {years}. Bis du sie "
+            f"Bei {fund.isin} fehlen noch Angaben für {years}. Bis du sie "
             f"bei den Fondsdaten einträgst, rechnet die App dort ohne "
             f"Vorabpauschale."
+        )
+
+    for year, price in fund.provisional_prices.items():
+
+        st.info(
+            f"Die Vorabpauschale von {fund.isin} für {year} ist vorläufig, "
+            f"weil der letzte Kurs des Jahres noch nicht feststeht. Die App "
+            f"rechnet solange mit {describe_price(price)}."
         )
 
     if get_remaining_buys(fund.transactions)["date"].isna().any():
