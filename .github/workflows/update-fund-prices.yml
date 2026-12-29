@@ -1,0 +1,44 @@
+name: Update fund prices
+
+on:
+  schedule:
+    # Every Tuesday. The app only needs the first and last price of a year,
+    # but GitHub stops schedules after 60 days without a new commit.
+    - cron: "17 14 * * 2"
+    # Every day in early January, when the last price of the year comes out
+    - cron: "17 10 2-15 1 *"
+  # After a change to the list of funds
+  push:
+    branches: [main]
+    paths: [update_fund_prices.py]
+  # Shows the button "Run workflow" on the Actions page
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch the prices
+        run: python3 update_fund_prices.py
+
+      - name: Save changed prices and publish the web page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add fund_prices.json
+          if git diff --cached --quiet; then
+            echo "The prices have not changed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update fund prices"
+          git push
+          # GitHub Pages does not notice commits made with this token.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
