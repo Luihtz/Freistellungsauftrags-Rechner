@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from inspect import signature
+from pathlib import Path
 from typing import (
     Dict,
     List,
@@ -17,13 +18,27 @@ from typing import (
 import pandas as pd
 import streamlit as st
 
+from explanations import (
+    FIFO,
+    FREISTELLUNGSAUFTRAG,
+    RESULT_HELP,
+    STATEMENT_HELP,
+    TEILFREISTELLUNG,
+    TERMS,
+    VORABPAUSCHALE,
+    WHY_SELL
+)
 from saved_data import InputValue, SavedData, create_export, read_export
 from vorabpauschale import (
     BASISZINS_PERCENT,
+    SPARER_PAUSCHBETRAG,
+    TAX_RATE,
     FundYear,
+    calculate_tax,
     calculate_taxable_gain,
     calculate_vorabpauschale_per_share,
     get_holding_fraction,
+    get_next_settlement_year,
     get_relevant_years,
     sum_vorabpauschalen
 )
@@ -1097,6 +1112,22 @@ TYPE_NAMES: Dict[str, str] = {
     "SELL": "Verkauf"
 }
 
+SALE_PAGE = "Verkauf eines Fonds"
+REBALANCING_PAGE = "Rebalancing"
+JANUARY_PAGE = "Vorabpauschale im Januar"
+
+# The pages with a short note on what they are for.
+PAGES: Dict[str, str] = {
+    SALE_PAGE: "Freistellungsauftrag ausnutzen",
+    REBALANCING_PAGE: "Mehrere ETFs auf Zielgewichte bringen",
+    JANUARY_PAGE: "Was bleibt vom neuen Freistellungsauftrag?"
+}
+
+# An export of this app with invented funds. Their prices end with 2026,
+# so the example always takes place in December of that year.
+EXAMPLE_FILE = Path(__file__).with_name("testdata.json")
+EXAMPLE_DATE = date(2026, 12, 15)
+
 # The app also works without this style, it only looks less tidy then.
 STYLE = """
 <style>
@@ -1204,7 +1235,11 @@ def join_words(words: Sequence[str]) -> str:
 
 
 def show_metrics(values: Mapping[str, str], columns: int) -> None:
-    """Show labelled values in rows of the given length."""
+    """
+    Show labelled values in rows of the given length.
+
+    Labels that need an explanation get an info field.
+    """
 
     items = list(values.items())
 
@@ -1213,7 +1248,7 @@ def show_metrics(values: Mapping[str, str], columns: int) -> None:
         row = items[start:start + columns]
 
         for column, (label, value) in zip(st.columns(columns), row):
-            column.metric(label, value)
+            column.metric(label, value, help=RESULT_HELP.get(label))
 
 
 def show_main_number(label: str, value: str, note: str) -> None:
@@ -1222,6 +1257,21 @@ def show_main_number(label: str, value: str, note: str) -> None:
     st.markdown(
         f'<p class="main-number">{label}<strong>{value}</strong>{note}</p>',
         unsafe_allow_html=True
+    )
+
+
+def show_steps(steps: Mapping[str, float], totals: Sequence[str]) -> None:
+    """Show a calculation step by step, with the totals in bold."""
+
+    rows = [
+        f"| **{label}** | **{format_euro(amount)}** |"
+        if label in totals
+        else f"| {label} | {format_euro(amount)} |"
+        for label, amount in steps.items()
+    ]
+
+    st.markdown(
+        "\n".join(["| Rechenweg | Betrag |", "|:---|---:|", *rows])
     )
 
 
@@ -1288,6 +1338,18 @@ def remember_inputs() -> None:
 
         if key in st.session_state:
             remembered[key] = st.session_state[key]
+
+
+def replace_inputs(inputs: Dict[str, InputValue]) -> None:
+    """Forget all current inputs and continue with the given ones."""
+
+    for key in get_remembered_inputs():
+        st.session_state.pop(key, None)
+
+    # The page is no input, it follows from the new ones.
+    st.session_state.pop("page", None)
+
+    st.session_state["remembered_inputs"] = inputs
 
 
 def prepare_input(key: str, default: InputValue) -> str:
@@ -1375,7 +1437,7 @@ def load_file() -> None:
         if file.name.lower().endswith(".json"):
             import_saved_data(file.getvalue())
         else:
-            st.session_state["trades"] = load_trades(file)
+            import_trades(load_trades(file))
 
     except ValueError as error:
         st.session_state["load_error"] = (
@@ -1384,6 +1446,16 @@ def load_file() -> None:
         return
 
     st.session_state["load_error"] = None
+    st.session_state["example_loaded"] = False
+
+
+def import_trades(trades: pd.DataFrame) -> None:
+    """Replace the transactions and keep the inputs, except the example's."""
+
+    if st.session_state.get("example_loaded"):
+        replace_inputs({})
+
+    st.session_state["trades"] = trades
 
 
 def import_saved_data(content: bytes) -> None:
@@ -1391,10 +1463,7 @@ def import_saved_data(content: bytes) -> None:
 
     saved_data = read_export(content)
 
-    for key in get_remembered_inputs():
-        st.session_state.pop(key, None)
-
-    st.session_state["remembered_inputs"] = saved_data.inputs
+    replace_inputs(saved_data.inputs)
 
     trades = saved_data.trades
 
@@ -1405,6 +1474,57 @@ def import_saved_data(content: bytes) -> None:
         if trades is None or trades["symbol"].isna().all()
         else sort_by_date(trades)
     )
+
+
+def load_example() -> None:
+    """Fill the app with the invented funds of the example."""
+
+    try:
+        import_saved_data(read_example())
+
+    except ValueError as error:
+        st.session_state["load_error"] = (
+            f"Das Beispiel lässt sich nicht laden. {error}"
+        )
+        return
+
+    st.session_state["load_error"] = None
+    st.session_state["example_loaded"] = True
+
+
+def read_example() -> bytes:
+    """
+    Read the file with the example.
+
+    Raises a ValueError if it is missing.
+    """
+
+    try:
+        return EXAMPLE_FILE.read_bytes()
+
+    except OSError as error:
+        raise ValueError(
+            f"Die Datei {EXAMPLE_FILE.name} fehlt im Ordner der App."
+        ) from error
+
+
+def close_example() -> None:
+    """Remove the example and start with an empty app again."""
+
+    replace_inputs({})
+
+    st.session_state["trades"] = None
+    st.session_state["load_error"] = None
+    st.session_state["example_loaded"] = False
+
+
+def get_today() -> date:
+    """Return the day on which the calculation takes place."""
+
+    if st.session_state.get("example_loaded"):
+        return EXAMPLE_DATE
+
+    return date.today()
 
 
 def read_trades() -> Optional[pd.DataFrame]:
@@ -1422,6 +1542,9 @@ def read_trades() -> Optional[pd.DataFrame]:
         key=f"file_{upload_number}",
         on_change=load_file,
         help=(
+            "Die CSV erstellst du in der Trade-Republic-App in deinem Profil "
+            "unter „Kontoauszüge“ und „Transaktionsexport“. Nimm alle "
+            "Transaktionen, damit kein Kauf fehlt.\n\n"
             "Eine CSV ersetzt nur die Transaktionen, deine Eingaben bleiben "
             "erhalten. Ein Export dieser App ersetzt beides."
         )
@@ -1487,6 +1610,24 @@ def show_export(trades: pd.DataFrame) -> None:
 # INPUTS
 # ------------------------------------------------------------
 
+REMAINING_ALLOWANCE_HELP = (
+    f"{FREISTELLUNGSAUFTRAG}\n\n"
+    f"Trag hier ein, wie viel davon im Jahr des Verkaufs noch übrig ist. "
+    f"Hast du in dem Jahr schon etwas verkauft, steht es auf der letzten "
+    f"Abrechnung von Trade Republic unter „Verrechnungstöpfe“ in der Spalte "
+    f"„Nachher“. Zinsen, Dividenden und eine Vorabpauschale, die später "
+    f"dazukamen, gehen davon noch ab.\n\n"
+    f"Hattest du in dem Jahr noch keine Erträge, ist es der volle Betrag, "
+    f"den du bei deinem Broker eingetragen hast."
+)
+
+CURRENT_PRICE_HELP = (
+    "So viel bekommst du beim Verkauf für einen Anteil. Dein Broker zeigt "
+    "den Kurs beim Fonds an. Er ändert sich laufend, trag ihn deshalb kurz "
+    "vor dem Verkauf ein."
+)
+
+
 def read_settings() -> Settings:
     """Ask for the inputs that rarely change."""
 
@@ -1501,8 +1642,11 @@ def read_settings() -> Settings:
         ),
         key=prepare_choice("teilfreistellung", fund_types),
         help=(
-            "Hängt von der Aktienquote des Fonds ab: Aktienfonds haben "
-            "mindestens 51 %, Mischfonds mindestens 25 %."
+            f"{TEILFREISTELLUNG}\n\n"
+            f"Aktienfonds legen mehr als 50\u00a0% in Aktien an, dazu gehören "
+            f"fast alle ETFs auf Aktienindizes wie den MSCI World. Mischfonds "
+            f"haben mindestens 25\u00a0% Aktien. Alles andere, zum Beispiel "
+            f"ein Anleihen-ETF, zählt als „Sonstige“."
         )
     )
 
@@ -1517,16 +1661,16 @@ def read_settings() -> Settings:
         )
     )
 
-    sale_years = [date.today().year, date.today().year + 1]
+    sale_years = [get_today().year, get_today().year + 1]
 
     sale_year = st.selectbox(
         "Jahr des Verkaufs",
         options=sale_years,
         key=prepare_choice("sale_year", sale_years),
         help=(
-            "Abgezogen werden die Vorabpauschalen bis zum Vorjahr des "
-            "Verkaufs. Die für das Verkaufsjahr selbst fällt bei verkauften "
-            "Anteilen nicht an."
+            "Das Jahr, in dem du verkaufen willst. Abgezogen werden die "
+            "Vorabpauschalen bis zum Vorjahr des Verkaufs. Die für das "
+            "Verkaufsjahr selbst fällt bei verkauften Anteilen nicht an."
         )
     )
 
@@ -1575,7 +1719,12 @@ def read_isin(funds: pd.DataFrame) -> str:
         "Fonds",
         options=isins,
         format_func=partial(get_fund_name, funds=funds),
-        key=prepare_choice("asset", isins)
+        key=prepare_choice("asset", isins),
+        help=(
+            "Alle Wertpapiere aus deiner Datei, die größte Position zuerst. "
+            "Gedacht ist der Rechner für Fonds und ETFs, nicht für einzelne "
+            "Aktien."
+        )
     )
 
 
@@ -1587,7 +1736,7 @@ def read_freistellungsauftrag() -> Optional[float]:
         key="freistellungsauftrag",
         min_value=0.0,
         number_format=AMOUNT_FORMAT,
-        help_text="Der Betrag, den dein Broker als noch verfügbar anzeigt."
+        help_text=REMAINING_ALLOWANCE_HELP
     )
 
 
@@ -1602,8 +1751,9 @@ LOT_PRICE_HELP = (
 )
 
 PRICE_HELP = (
-    "Rücknahmepreis (NAV) in Euro. Bei Fonds in Fremdwährung "
-    "mit dem EZB-Kurs des Tages umrechnen."
+    "Rücknahmepreis (NAV) in Euro. Du findest ihn auf der Webseite des "
+    "Fondsanbieters. Bei Fonds in Fremdwährung mit dem EZB-Kurs des Tages "
+    "umrechnen."
 )
 
 FIRST_PRICE_HELP = (
@@ -1663,8 +1813,9 @@ def read_lot_prices(
         return transactions
 
     st.write(
-        "Für einen MERGER enthält die CSV keinen Preis. Trag ihn hier ein, "
-        "alle Berechnungen nutzen diesen Wert."
+        "Bei einem MERGER wurde dein Fonds mit einem anderen zusammengelegt. "
+        "Die CSV enthält dafür keinen Preis. Trag ihn hier ein, alle "
+        "Berechnungen nutzen diesen Wert."
     )
 
     # As wide as two of the four inputs below.
@@ -1706,10 +1857,11 @@ def read_fund_years(
     """Ask for the figures of a fund in every given year."""
 
     if years:
-        st.write(
-            "Für die Vorabpauschale braucht die App den ersten und letzten "
-            "Kurs jedes Jahres. Ausschüttungen und Basiszins sind schon "
-            "ausgefüllt."
+        st.markdown(
+            f"Für die Vorabpauschale braucht die App den ersten und letzten "
+            f"Kurs jedes Jahres. Hat dein Fonds Geld an dich ausgeschüttet, "
+            f"trag auch das ein. {describe_basiszins(years)}",
+            help=VORABPAUSCHALE
         )
 
     return {
@@ -1718,10 +1870,27 @@ def read_fund_years(
     }
 
 
+def describe_basiszins(years: Sequence[int]) -> str:
+    """Tell whether the user has to enter the Basiszins of a year."""
+
+    unknown_years = [
+        str(year) for year in years if year not in BASISZINS_PERCENT
+    ]
+
+    if not unknown_years:
+        return "Der Basiszins ist schon ausgefüllt."
+
+    return (
+        f"Den Basiszins für {join_words(unknown_years)} kennt die App noch "
+        f"nicht. Das Bundesfinanzministerium veröffentlicht ihn im Januar "
+        f"desselben Jahres."
+    )
+
+
 def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
     """Show the inputs of one year. Return None while one of them is empty."""
 
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3, col4 = st.columns(4, vertical_alignment="bottom")
 
     with col1:
         first_price = optional_number_input(
@@ -1745,7 +1914,11 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
             key=f"distributions_{isin}_{year}",
             default=0.0,
             min_value=0.0,
-            help_text="Bei thesaurierenden Fonds 0."
+            help_text=(
+                "Geld, das dir der Fonds in diesem Jahr je Anteil ausgezahlt "
+                "hat. Bei thesaurierenden Fonds 0, sie behalten ihre Erträge "
+                "ein. Im Namen steht dann oft „Acc“."
+            )
         )
 
     with col4:
@@ -1753,7 +1926,10 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
             f"Basiszins {year} (%)",
             key=f"basiszins_{isin}_{year}",
             default=BASISZINS_PERCENT.get(year),
-            help_text="Vom Bundesfinanzministerium jeden Januar veröffentlicht."
+            help_text=(
+                "Zinssatz, aus dem sich die Vorabpauschale berechnet. Das "
+                "Bundesfinanzministerium veröffentlicht ihn jeden Januar."
+            )
         )
 
     if (
@@ -1772,20 +1948,28 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
     )
 
 
-def has_missing_prices(
-    isin: str,
-    lots_without_price: pd.DataFrame,
-    years: Sequence[int]
-) -> bool:
-    """Tell whether the user still has to enter prices of a fund."""
+def has_missing_figures(isin: str, years: Sequence[int]) -> bool:
+    """Tell whether the user still has to enter figures of a given year."""
 
     remembered = get_remembered_inputs()
 
     return any(
         remembered.get(f"{name}_{isin}_{year}") is None
-        for name in ("first_price", "last_price")
         for year in years
-    ) or any(
+        for name in ("first_price", "last_price", "basiszins")
+        if name != "basiszins" or year not in BASISZINS_PERCENT
+    )
+
+
+def has_missing_lot_prices(
+    isin: str,
+    lots_without_price: pd.DataFrame
+) -> bool:
+    """Tell whether the user still has to enter the price of a lot."""
+
+    remembered = get_remembered_inputs()
+
+    return any(
         remembered.get(get_lot_price_key(isin, lot)) is None
         and pd.isna(lot["price"])
         for _, lot in lots_without_price.iterrows()
@@ -1822,7 +2006,8 @@ def read_fund(
     # Decided once, so that the inputs do not close while the user types.
     expanded = st.session_state.setdefault(
         f"prices_open_{st.session_state['upload_number']}_{isin}_{sale_year}",
-        has_missing_prices(isin, lots_without_price, years)
+        has_missing_figures(isin, years)
+        or has_missing_lot_prices(isin, lots_without_price)
     )
 
     with st.expander(
@@ -1871,7 +2056,7 @@ def show_vorabpauschale_warning(fund: Fund) -> None:
         years = join_words([str(year) for year in fund.missing_years])
 
         st.warning(
-            f"Bei {fund.isin} fehlen noch die Kurse für {years}. Bis du sie "
+            f"Bei {fund.isin} fehlen noch Angaben für {years}. Bis du sie "
             f"bei den Fondsdaten einträgst, rechnet die App dort ohne "
             f"Vorabpauschale."
         )
@@ -1904,7 +2089,8 @@ def show_sale_page(trades: pd.DataFrame, settings: Settings) -> None:
         current_price = optional_number_input(
             "Aktueller Kurs (€)",
             key=f"current_price_{isin}",
-            min_value=0.0
+            min_value=0.0,
+            help_text=CURRENT_PRICE_HELP
         )
 
     with col3:
@@ -2009,7 +2195,13 @@ def show_proposal(
     Returns the part of each lot to sell, or None if no sale makes sense.
     """
 
-    st.markdown("#### Verkaufsvorschlag")
+    st.markdown(
+        "#### Verkaufsvorschlag",
+        help=(
+            f"So viele Anteile kannst du verkaufen, bis dein "
+            f"Freistellungsauftrag aufgebraucht ist.\n\n{FIFO}"
+        )
+    )
 
     show_vorabpauschale_warning(fund)
 
@@ -2078,6 +2270,8 @@ def show_proposal(
     with col2, st.container(border=True):
         show_statement(lots, shares_to_sell, current_price, settings)
 
+    show_saved_tax(min(taxable_gain, freistellungsauftrag))
+
     show_earlier_sales_hint(fund.transactions, settings.sale_year)
 
     show_losing_lots_hint(lots, shares_to_sell, current_price, settings)
@@ -2088,6 +2282,17 @@ def show_proposal(
         get_sold_lots(lots, shares_to_sell),
         current_price,
         settings.teilfreistellung
+    )
+
+
+def show_saved_tax(used_allowance: float) -> None:
+    """Show the benefit of the proposed sale in euros."""
+
+    st.success(
+        f"**Du sparst {format_euro(calculate_tax(used_allowance))} Steuern.** "
+        f"So viel würde dein Broker ohne Freistellungsauftrag für diesen "
+        f"Verkauf einbehalten. Gerechnet mit {format_percent(TAX_RATE, 3)} "
+        f"(Abgeltungsteuer und Solidaritätszuschlag, ohne Kirchensteuer)."
     )
 
 
@@ -2133,18 +2338,9 @@ def show_statement(
         "Steuerlicher Gewinn": taxable_gain
     }
 
-    totals = ("Bruttogewinn", "Steuerlicher Gewinn")
+    show_steps(steps, totals=("Bruttogewinn", "Steuerlicher Gewinn"))
 
-    rows = [
-        f"| **{label}** | **{format_euro(amount)}** |"
-        if label in totals
-        else f"| {label} | {format_euro(amount)} |"
-        for label, amount in steps.items()
-    ]
-
-    st.markdown(
-        "\n".join(["| Rechenweg | Betrag |", "|:---|---:|", *rows])
-    )
+    st.caption("So liest du den Rechenweg", help=STATEMENT_HELP)
 
 
 def show_earlier_sales_hint(
@@ -2219,7 +2415,9 @@ def show_january_hint(fund: Fund, settings: Settings) -> None:
     The broker charges it in January against the allowance of the sale year.
     """
 
-    if date.today() >= date(settings.sale_year, 2, 1):
+    next_settlement_year = get_next_settlement_year(get_today())
+
+    if settings.sale_year < next_settlement_year:
         return
 
     last_year = settings.sale_year - 1
@@ -2232,11 +2430,16 @@ def show_january_hint(fund: Fund, settings: Settings) -> None:
     if taxable_total <= 0:
         return
 
+    page_note = (
+        f" Hast du mehrere Fonds, zeigt dir „{JANUARY_PAGE}“ oben die Summe."
+    )
+
     st.info(
         f"Die Vorabpauschale dieses Fonds für {last_year} verbraucht im "
         f"Januar {settings.sale_year} selbst {format_euro(taxable_total)} "
         f"Freistellungsauftrag. Zieh diesen Betrag oben ab, solange dein "
         f"Broker ihn noch nicht verrechnet hat."
+        + (page_note if settings.sale_year == next_settlement_year else "")
     )
 
 
@@ -2373,9 +2576,11 @@ def show_lots_note(lots: pd.DataFrame, settings: Settings) -> None:
     merger_note = " Den Preis eines MERGER änderst du oben bei den Fondsdaten."
 
     st.caption(
-        "Die ältesten Käufe werden zuerst verkauft (FIFO)."
+        "Jede Zeile ist ein Kauf, von dem du noch Anteile hast. Die ältesten "
+        "Käufe werden zuerst verkauft (FIFO)."
         + (fee_note if settings.sale_fee > 0 else "")
-        + (merger_note if "MERGER" in lots["type"].tolist() else "")
+        + (merger_note if "MERGER" in lots["type"].tolist() else ""),
+        help=FIFO
     )
 
 
@@ -2415,7 +2620,8 @@ def show_yearly_totals(fund: Fund, teilfreistellung: float) -> None:
     st.caption(
         "Berechnet für alle Anteile, die am jeweiligen Jahresende im Depot "
         "waren. Der steuerpflichtige Teil sollte zur Abrechnung deines "
-        "Brokers passen."
+        "Brokers passen.",
+        help=VORABPAUSCHALE
     )
 
 
@@ -2477,7 +2683,8 @@ def show_rebalancing_page(trades: pd.DataFrame, settings: Settings) -> None:
             min_value=1,
             max_value=20,
             step=1,
-            key=prepare_input("anzahl_etfs", 2)
+            key=prepare_input("anzahl_etfs", 2),
+            help="Zähle auch ETFs mit, die du erst noch kaufen willst."
         )
 
     etfs = [read_etf(number) for number in range(int(etf_count))]
@@ -2543,6 +2750,10 @@ def read_etf(number: int) -> EtfInput:
         isin = st.text_input(
             "ISIN",
             key=prepare_input(f"isin_{number}", defaults["ISIN"]),
+            help=(
+                "Kennnummer des ETFs mit zwölf Zeichen. Sie steht bei deinem "
+                "Broker in den Details des ETFs."
+            ),
             label_visibility=label_visibility
         )
 
@@ -2553,6 +2764,7 @@ def read_etf(number: int) -> EtfInput:
             step=0.01,
             format=PRICE_FORMAT,
             key=prepare_input(f"wert_{number}", defaults["Kurs"]),
+            help=CURRENT_PRICE_HELP,
             label_visibility=label_visibility
         )
 
@@ -2563,6 +2775,7 @@ def read_etf(number: int) -> EtfInput:
             max_value=100.0,
             step=1.0,
             key=prepare_input(f"gewicht_{number}", defaults["Zielgewicht"]),
+            help="So viel Prozent deines Geldes sollen in diesem ETF stecken.",
             label_visibility=label_visibility
         )
 
@@ -2666,7 +2879,8 @@ def show_rebalancing(
                 "Freistellungsauftrag genutzt": format_euro(used_allowance),
                 "Freistellungsauftrag übrig": format_euro(
                     remaining_allowance
-                )
+                ),
+                "Gesparte Steuer": format_euro(calculate_tax(used_allowance))
             },
             columns=4
         )
@@ -2693,22 +2907,338 @@ def show_rebalancing(
 
 
 # ------------------------------------------------------------
+# VORABPAUSCHALE IN JANUARY
+# ------------------------------------------------------------
+
+NEW_ALLOWANCE_HELP = (
+    f"{FREISTELLUNGSAUFTRAG}\n\n"
+    f"Trag hier den Betrag ein, der bei deinem Broker im neuen Jahr gilt. "
+    f"Hast du mehrere Banken oder Broker, teilst du die 1.000\u00a0€ unter "
+    f"ihnen auf."
+)
+
+
+def show_january_page(trades: pd.DataFrame, settings: Settings) -> None:
+    """
+    Show how much of the new Freistellungsauftrag the Vorabpauschale uses.
+
+    The broker charges it in January, for all shares that were held
+    at the end of the year before.
+    """
+
+    january_year = get_next_settlement_year(get_today())
+    year = january_year - 1
+
+    st.markdown(
+        f"Im Januar {january_year} rechnet dein Broker die Vorabpauschale "
+        f"für {year} ab. Sie verbraucht einen Teil deines neuen "
+        f"Freistellungsauftrags, auch wenn du nichts verkaufst.",
+        help=VORABPAUSCHALE
+    )
+
+    if trades["date"].isna().any():
+        st.warning(
+            "Ohne Kaufdatum lässt sich die Vorabpauschale nicht berechnen. "
+            "Die CSV braucht dafür eine Spalte date im Format JJJJ-MM-TT."
+        )
+        return
+
+    funds = list_year_end_funds(trades, year)
+
+    if funds.empty:
+        st.info(f"Laut deiner Datei hast du Ende {year} keine Anteile.")
+        return
+
+    # As wide as two of the four inputs below.
+    column, _ = st.columns(2)
+
+    with column:
+        allowance = st.number_input(
+            f"Freistellungsauftrag für {january_year} (€)",
+            min_value=0.0,
+            step=100.0,
+            key=prepare_input("new_freistellungsauftrag", SPARER_PAUSCHBETRAG),
+            help=NEW_ALLOWANCE_HELP
+        )
+
+    show_settlement(
+        add_year_end_vorabpauschalen(
+            funds,
+            trades,
+            read_year_end_figures(funds, year),
+            year
+        ),
+        allowance,
+        year,
+        settings.teilfreistellung
+    )
+
+
+def list_year_end_funds(trades: pd.DataFrame, year: int) -> pd.DataFrame:
+    """List the funds with shares left at the end of a year, like list_funds."""
+
+    funds = list_funds(trades[trades["date"].dt.year <= year])
+
+    return funds[funds["shares"] >= MIN_SHARES]
+
+
+def read_year_end_figures(
+    funds: pd.DataFrame,
+    year: int
+) -> Dict[str, Optional[FundYear]]:
+    """Ask for the figures of one year for all given funds."""
+
+    # Decided once, so that the inputs do not close while the user types.
+    expanded = st.session_state.setdefault(
+        f"january_open_{st.session_state['upload_number']}_{year}",
+        any(has_missing_figures(isin, [year]) for isin in funds.index)
+    )
+
+    with st.expander(f"Fondsdaten: Kurse {year}", expanded=expanded):
+
+        st.write(
+            f"Trag für jeden Fonds den ersten und letzten Kurs {year} ein, "
+            f"bei ausschüttenden Fonds auch die Ausschüttungen. "
+            f"{describe_basiszins([year])} Steht der letzte Kurs noch nicht "
+            f"fest, nimm den aktuellen, dann ist das Ergebnis eine Schätzung. "
+            f"Für einzelne Aktien gibt es keine Vorabpauschale, lass sie leer."
+        )
+
+        return {
+            isin: read_named_fund_year(isin, get_fund_name(isin, funds), year)
+            for isin in funds.index
+        }
+
+
+def read_named_fund_year(
+    isin: str,
+    name: str,
+    year: int
+) -> Optional[FundYear]:
+    """Like read_fund_year, below the name of the fund."""
+
+    st.markdown(f"**{name}**")
+
+    return read_fund_year(isin, year)
+
+
+def add_year_end_vorabpauschalen(
+    funds: pd.DataFrame,
+    trades: pd.DataFrame,
+    fund_years: Mapping[str, Optional[FundYear]],
+    year: int
+) -> pd.DataFrame:
+    """
+    Add the Vorabpauschale of all shares to the list of funds.
+
+    It is missing for a fund without complete figures.
+    """
+
+    totals = {
+        isin: calculate_yearly_totals(
+            filter_asset(trades, isin),
+            {year: calculate_vorabpauschale_per_share(fund_year)}
+        )[year]
+        for isin, fund_year in fund_years.items()
+        if fund_year is not None
+    }
+
+    return funds.assign(
+        name=[get_fund_name(isin, funds) for isin in funds.index],
+        vorabpauschale=pd.Series(totals, dtype=float)
+    )
+
+
+def show_settlement(
+    funds: pd.DataFrame,
+    allowance: float,
+    year: int,
+    teilfreistellung: float
+) -> None:
+    """Show the Vorabpauschale of all funds and what it leaves over."""
+
+    missing_funds = funds.loc[funds["vorabpauschale"].isna(), "name"].tolist()
+
+    funds = funds.dropna(subset=["vorabpauschale"])
+
+    if funds.empty:
+        st.info(
+            "Für das Ergebnis fehlen noch Angaben. Trag bei den Fondsdaten "
+            "alle Werte für mindestens einen Fonds ein."
+        )
+        return
+
+    total = funds["vorabpauschale"].sum()
+    taxable = total * (1 - teilfreistellung)
+    used_allowance = min(taxable, allowance)
+    tax = calculate_tax(taxable - used_allowance)
+
+    st.markdown(f"#### Vorabpauschale im Januar {year + 1}")
+
+    col1, col2 = st.columns(2)
+
+    with col1, st.container(border=True):
+
+        show_main_number(
+            "Vom neuen Freistellungsauftrag verbraucht",
+            format_euro(used_allowance),
+            f"von {format_euro(allowance)}"
+        )
+
+        st.progress(
+            round(used_allowance / allowance, 2) if allowance > 0 else 0.0
+        )
+
+        st.caption(
+            f"Für Verkäufe, Zinsen und Dividenden bleiben {year + 1} noch "
+            f"{format_euro(allowance - used_allowance)}."
+        )
+
+    with col2, st.container(border=True):
+        show_steps(
+            {
+                f"Vorabpauschale {year}": total,
+                f"Teilfreistellung ({format_percent(teilfreistellung)})": (
+                    -total * teilfreistellung
+                ),
+                "Steuerpflichtig": taxable,
+                "Freistellungsauftrag": -used_allowance,
+                "Zu versteuern": taxable - used_allowance,
+                f"Steuer ({format_percent(TAX_RATE, 3)})": tax
+            },
+            totals=("Steuerpflichtig", "Zu versteuern")
+        )
+
+    if tax > 0:
+        st.warning(
+            f"Dein Freistellungsauftrag reicht dafür nicht aus. Dein Broker "
+            f"bucht im Januar voraussichtlich {format_euro(tax)} Steuern von "
+            f"deinem Konto ab, mit Kirchensteuer etwas mehr."
+        )
+
+    if missing_funds:
+        st.info(
+            f"Nicht enthalten, weil noch Angaben fehlen: "
+            f"{join_words(missing_funds)}."
+        )
+
+    show_table(
+        pd.DataFrame({
+            "Fonds": funds["name"],
+            "Anteile": funds["shares"],
+            "Vorabpauschale (€)": funds["vorabpauschale"],
+            "Davon steuerpflichtig (€)": (
+                funds["vorabpauschale"] * (1 - teilfreistellung)
+            )
+        }),
+        {
+            "Anteile": 6,
+            "Vorabpauschale (€)": 2,
+            "Davon steuerpflichtig (€)": 2
+        }
+    )
+
+    st.caption(
+        f"Es zählen die Anteile, die laut deiner Datei am 31.12.{year} im "
+        f"Depot sind. Für Anteile, die du vorher verkaufst, fällt keine "
+        f"Vorabpauschale an. Für alle Fonds gilt die Teilfreistellung, die "
+        f"links eingestellt ist."
+    )
+
+
+# ------------------------------------------------------------
 # PAGE
 # ------------------------------------------------------------
 
 def show_welcome() -> None:
-    """Explain the steps while there are no transactions."""
+    """Explain the steps and the tax terms while there is no data."""
 
     with st.container(border=True):
+
         st.markdown(
             "**So geht es**\n"
-            "1. Lade links die Transaktions-CSV von Trade Republic hoch. "
-            "Hast du deine Daten schon einmal exportiert, nimm die "
-            "JSON-Datei.\n"
+            "1. Lade links die Transaktions-CSV von Trade Republic hoch. Du "
+            "erstellst sie in der App in deinem Profil unter „Kontoauszüge“ "
+            "und „Transaktionsexport“. Hast du deine Daten schon einmal "
+            "exportiert, nimm die JSON-Datei.\n"
             "2. Wähle den Fonds und trag den aktuellen Kurs und deinen "
             "verbleibenden Freistellungsauftrag ein.\n"
             "3. Lies ab, wie viele Anteile du verkaufen kannst."
         )
+
+        # The example replaces all inputs. An export without transactions
+        # can already have filled some, which must not get lost.
+        if not get_remembered_inputs():
+            st.write(
+                "Noch keine Datei? Das Beispiel zeigt dir den Rechner mit "
+                "erfundenen Fonds und Zahlen."
+            )
+            st.button("Beispiel laden", on_click=load_example)
+
+    st.markdown("#### Kurz erklärt")
+
+    show_explanation("Warum überhaupt verkaufen?", WHY_SELL)
+
+    terms = list(TERMS.items())
+
+    for start in range(0, len(terms), 2):
+
+        row = terms[start:start + 2]
+
+        for column, (term, explanation) in zip(st.columns(2), row):
+            with column:
+                show_explanation(term, explanation)
+
+
+def show_explanation(title: str, explanation: str) -> None:
+    """Show one of the explanations for beginners."""
+
+    with st.container(border=True):
+        st.markdown(f"**{title}**\n\n{explanation}")
+
+
+def show_example_note() -> None:
+    """Tell that the numbers are invented and how to remove them."""
+
+    col1, col2 = st.columns([4, 1], vertical_alignment="center")
+
+    with col1:
+        st.info(
+            f"Das ist ein Beispiel mit erfundenen Fonds und Zahlen, Stand "
+            f"{EXAMPLE_DATE:%d.%m.%Y}. Es verschwindet, sobald du links deine "
+            f"eigene Datei lädst."
+        )
+
+    with col2:
+        st.button("Beispiel schließen", on_click=close_example)
+
+
+def read_page() -> str:
+    """
+    Let the user choose one of the pages.
+
+    An exported file only knows whether it is the rebalancing.
+    """
+
+    remembered = get_remembered_inputs()
+
+    if "page" not in st.session_state:
+        st.session_state["page"] = (
+            REBALANCING_PAGE if remembered.get("rebalancing") else SALE_PAGE
+        )
+
+    page = st.radio(
+        "Berechnung",
+        options=list(PAGES),
+        captions=list(PAGES.values()),
+        key="page",
+        horizontal=True,
+        label_visibility="collapsed"
+    )
+
+    remembered["rebalancing"] = page == REBALANCING_PAGE
+
+    return page
 
 
 def main() -> None:
@@ -2740,23 +3270,19 @@ def main() -> None:
         show_welcome()
         return
 
+    if st.session_state.get("example_loaded"):
+        show_example_note()
+
     with st.sidebar:
         st.header("Einstellungen")
         settings = read_settings()
 
-    rebalancing = st.radio(
-        "Berechnung",
-        options=[False, True],
-        format_func=lambda value: (
-            "Rebalancing" if value else "Verkauf eines Fonds"
-        ),
-        key=prepare_choice("rebalancing", [False, True]),
-        horizontal=True,
-        label_visibility="collapsed"
-    )
+    page = read_page()
 
-    if rebalancing:
+    if page == REBALANCING_PAGE:
         show_rebalancing_page(trades, settings)
+    elif page == JANUARY_PAGE:
+        show_january_page(trades, settings)
     else:
         show_sale_page(trades, settings)
 

@@ -30,6 +30,13 @@ BASISZINS_PERCENT: Dict[int, float] = {
     2026: 3.20,
 }
 
+# § 32d (1) EStG: 25 percent. § 4 SolZG adds the Solidaritätszuschlag, which
+# is 5.5 percent of that. Church tax is not included.
+TAX_RATE = 0.25 * 1.055
+
+# § 20 (9) EStG: tax-free investment income of one person per year.
+SPARER_PAUSCHBETRAG = 1000.0
+
 
 @dataclass(frozen=True)
 class FundYear:
@@ -128,3 +135,20 @@ def calculate_taxable_gain(
     """
 
     return (gain - vorabpauschalen) * (1 - teilfreistellung)
+
+
+def calculate_tax(taxable_amount: float) -> float:
+    """Calculate the tax on an amount without a Freistellungsauftrag."""
+
+    return taxable_amount * TAX_RATE
+
+
+def get_next_settlement_year(today: date) -> int:
+    """
+    Return the year in whose January the next Vorabpauschale is charged.
+
+    It is the Vorabpauschale for the year before. The broker needs some
+    days for it, so all of January counts as not charged yet.
+    """
+
+    return today.year if today.month == 1 else today.year + 1
