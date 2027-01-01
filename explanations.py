@@ -11,7 +11,8 @@ from typing import Dict
 # \u00a0 is a space that keeps a number and its unit on the same line.
 
 WHY_SELL = (
-    "Steuern werden nur auf Kapitalerträge (Gewinn) bei einem Verkauf berücksichtigt. Verkaufst du jedes Jahr "
+    "Steuern auf Kursgewinne werden erst bei einem Verkauf berücksichtigt, "
+    "abgesehen von der Vorabpauschale. Verkaufst du jedes Jahr "
     "nur so viele Anteile, dass der Gewinn in deinen Freistellungsauftrag "
     "passt, zahlst du darauf keine Steuern. Willst du investiert bleiben, "
     "kaufst du die Anteile danach wieder. Beim nächsten Verkauf zählt dann "
@@ -29,9 +30,9 @@ FREISTELLUNGSAUFTRAG = (
 VORABPAUSCHALE = (
     "Fonds werden meist jedes Jahr ein wenig besteuert, auch wenn du nichts "
     "verkaufst, die sogenannte Vorabpauschale. Die Vorabpauschale geschieht "
-    "im Januar des Jahres. Die Grundlage für die Berechnung ist der Kursverlauf  "
-    "vom Fonds im Vorjahr, war sie positiv, so fällt eine Vorabpauschale an "
-    "(ca. 45€\u00a0€ / 10000\u00a0€ Steuern). "
+    "im Januar des Jahres. Die Grundlage für die Berechnung ist der Kursverlauf "
+    "vom Fonds im Vorjahr, war er positiv, so fällt eine Vorabpauschale an "
+    "(für 2026 bei Aktienfonds ca. 41\u00a0€ / 10.000\u00a0€ Steuern)."
 )
 
 TEILFREISTELLUNG = (
@@ -81,11 +82,10 @@ RESULT_HELP: Dict[str, str] = {
 
 # The lines of the calculation beside the proposed sale.
 STATEMENT_HELP = (
-    "- **Anschaffungskosten:** Summe der Einkaufspreise der Anteile "
-    "hast\n"
+    "- **Anschaffungskosten:** Summe der Einkaufspreise der Anteile\n"
     "- **Bruttogewinn:** Gewinn nach Anschaffungskosten und Gebühren\n"
     "- **Teilfreistellung:** der Teil, der bei diesem Fonds steuerfrei ist\n"
     "- **Abzug der Vorabpauschalen:** Anteile, die in Vorjahren mit der Vorabpauschale "
-    " besteuert wurden, werden nicht doppelt besteuert. Es ist gekürzt um die Teilfreistellung\n"
-    "- **Steuerlicher Gewinn:** was der Freistellungsauftrag verbraucht"
+    "besteuert wurden, werden nicht doppelt besteuert. Er ist gekürzt um die Teilfreistellung\n"
+    "- **Steuerlicher Gewinn:** was den Freistellungsauftrag verbraucht"
 )
