@@ -1562,7 +1562,7 @@ def read_trades() -> Optional[pd.DataFrame]:
         if get_remembered_inputs():
             st.info(
                 "Die Eingaben sind geladen, aber die Datei enthält keine "
-                "Transaktionen. Dafürm muss noch die CSV hochgeladen werden."
+                "Transaktionen. Dafür muss noch die CSV hochgeladen werden."
             )
 
         return None
@@ -1620,7 +1620,7 @@ REMAINING_ALLOWANCE_HELP = (
 
 CURRENT_PRICE_HELP = (
     "Das ist der Preis beim Verkauf eines Anteils. Der Broker zeigt "
-    "den Kurs beim Fonds an. Er ändert sich laufend. Daher ist es sinnvoll,"
+    "den Kurs beim Fonds an. Er ändert sich laufend. Daher ist es sinnvoll, "
     "den Kurs kurz vor dem Verkauf einzutragen."
 )
 
@@ -1857,7 +1857,7 @@ def read_fund_years(
         st.markdown(
             f"Für die Vorabpauschale braucht die App den ersten und letzten "
             f"Kurs jedes Jahres. Als erster Kurs gilt der erste Werktag des Jahres. "
-            f"Hat der Fonds Geld ausgeschüttet, so muss dieser hier eingetragen werden {describe_basiszins(years)}",
+            f"Hat der Fonds Geld ausgeschüttet, so muss dieses hier eingetragen werden. {describe_basiszins(years)}",
             help=VORABPAUSCHALE
         )
 
