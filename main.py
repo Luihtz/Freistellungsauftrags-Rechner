@@ -1542,10 +1542,10 @@ def read_trades() -> Optional[pd.DataFrame]:
         key=f"file_{upload_number}",
         on_change=load_file,
         help=(
-            "Die CSV erstellst du in der Trade-Republic-App in deinem Profil "
-            "unter „Kontoauszüge“ und „Transaktionsexport“. Nimm alle "
-            "Transaktionen, damit kein Kauf fehlt.\n\n"
-            "Eine CSV ersetzt nur die Transaktionen, deine Eingaben bleiben "
+            "Die CSV wird in der Trade-Republic-App im Profil "
+            "unter „Kontoauszüge“ und „Transaktionsexport“ exportiert. "
+            "Damit keine Werte fehlen, ist es sinnvoll, den gesamten Anlagezeitraum auszuwählen. \n\n"
+            "Eine CSV ersetzt nur die Transaktionen, die Eingaben bleiben "
             "erhalten. Ein Export dieser App ersetzt beides."
         )
     )
@@ -1561,8 +1561,8 @@ def read_trades() -> Optional[pd.DataFrame]:
 
         if get_remembered_inputs():
             st.info(
-                "Deine Eingaben sind geladen, aber die Datei enthält keine "
-                "Transaktionen. Lade dafür noch die CSV hoch."
+                "Die Eingaben sind geladen, aber die Datei enthält keine "
+                "Transaktionen. Dafürm muss noch die CSV hochgeladen werden."
             )
 
         return None
@@ -1600,7 +1600,7 @@ def show_export(trades: pd.DataFrame) -> None:
         mime="application/json",
         help=(
             "Speichert alle Eingaben und Transaktionen in einer Datei, die "
-            "du hier später wieder laden kannst. Kontodaten sind nicht "
+            "später wieder geladen werden kann. Kontodaten sind nicht "
             "enthalten."
         )
     )
@@ -1612,19 +1612,16 @@ def show_export(trades: pd.DataFrame) -> None:
 
 REMAINING_ALLOWANCE_HELP = (
     f"{FREISTELLUNGSAUFTRAG}\n\n"
-    f"Trag hier ein, wie viel davon im Jahr des Verkaufs noch übrig ist. Die "
+    f"Hier soll der restliche Freistellungsauftrag eingetragen werden. Die "
     f"App von Trade Republic zeigt diesen Rest in den Einstellungen unter "
-    f"„Steuern“ an, in der CSV steht er nicht. Verkaufst du erst im nächsten "
-    f"Jahr, nimm den vollen Betrag.\n\n"
-    f"Nach einem Verkauf steht der Rest auch auf der Abrechnung, unter "
-    f"„Verrechnungstöpfe“ in der Spalte „Nachher“. Spätere Zinsen und "
-    f"Dividenden sind dort noch nicht abgezogen."
+    f"„Steuern“ an.\n\n"
+    f"Nach einem Verkauf steht der restliche Freistellungsauftrag im gleichen Reiter."
 )
 
 CURRENT_PRICE_HELP = (
-    "So viel bekommst du beim Verkauf für einen Anteil. Dein Broker zeigt "
-    "den Kurs beim Fonds an. Er ändert sich laufend, trag ihn deshalb kurz "
-    "vor dem Verkauf ein."
+    "Das ist der Preis beim Verkauf eines Anteils. Der Broker zeigt "
+    "den Kurs beim Fonds an. Er ändert sich laufend. Daher ist es sinnvoll,"
+    "den Kurs kurz vor dem Verkauf einzutragen."
 )
 
 
@@ -1656,7 +1653,7 @@ def read_settings() -> Settings:
         step=0.01,
         key=prepare_input("sale_fee", 1.0),
         help=(
-            "Zieht dein Broker beim Verkauf ab, bei Trade Republic als "
+            "Zieht der Broker beim Verkauf ab, bei Trade Republic als "
             "„Abwicklungspauschale“. Sie mindert den steuerlichen Gewinn."
         )
     )
@@ -1668,7 +1665,7 @@ def read_settings() -> Settings:
         options=sale_years,
         key=prepare_choice("sale_year", sale_years),
         help=(
-            "Das Jahr, in dem du verkaufen willst. Abgezogen werden die "
+            "Das Jahr, in dem verkauft wird. Abgezogen werden die "
             "Vorabpauschalen bis zum Vorjahr des Verkaufs. Die für das "
             "Verkaufsjahr selbst fällt bei verkauften Anteilen nicht an."
         )
@@ -1721,7 +1718,7 @@ def read_isin(funds: pd.DataFrame) -> str:
         format_func=partial(get_fund_name, funds=funds),
         key=prepare_choice("asset", isins),
         help=(
-            "Alle Wertpapiere aus deiner Datei, die größte Position zuerst. "
+            "Alle Wertpapiere aus der Datei, die größte Position zuerst. "
             "Gedacht ist der Rechner für Fonds und ETFs, nicht für einzelne "
             "Aktien."
         )
@@ -1751,7 +1748,7 @@ LOT_PRICE_HELP = (
 )
 
 PRICE_HELP = (
-    "Rücknahmepreis (NAV) in Euro. Du findest ihn auf der Webseite des "
+    "Rücknahmepreis (NAV) in Euro. Zu finden ist dieser auf der Webseite des "
     "Fondsanbieters. Bei Fonds in Fremdwährung mit dem EZB-Kurs des Tages "
     "umrechnen."
 )
@@ -1813,7 +1810,7 @@ def read_lot_prices(
         return transactions
 
     st.write(
-        "Bei einem MERGER wurde dein Fonds mit einem anderen zusammengelegt. "
+        "Bei einem MERGER wurde der Fonds mit einem anderen zusammengelegt. "
         "Die CSV enthält dafür keinen Preis. Trag ihn hier ein, alle "
         "Berechnungen nutzen diesen Wert."
     )
@@ -1859,8 +1856,8 @@ def read_fund_years(
     if years:
         st.markdown(
             f"Für die Vorabpauschale braucht die App den ersten und letzten "
-            f"Kurs jedes Jahres. Hat dein Fonds Geld an dich ausgeschüttet, "
-            f"trag auch das ein. {describe_basiszins(years)}",
+            f"Kurs jedes Jahres. Als erster Kurs gilt der erste Werktag des Jahres. "
+            f"Hat der Fonds Geld ausgeschüttet, so muss dieser hier eingetragen werden {describe_basiszins(years)}",
             help=VORABPAUSCHALE
         )
 
@@ -1915,7 +1912,7 @@ def read_fund_year(isin: str, year: int) -> Optional[FundYear]:
             default=0.0,
             min_value=0.0,
             help_text=(
-                "Geld, das dir der Fonds in diesem Jahr je Anteil ausgezahlt "
+                "Geld, das der Fonds in diesem Jahr je Anteil ausgezahlt "
                 "hat. Bei thesaurierenden Fonds 0, sie behalten ihre Erträge "
                 "ein. Im Namen steht dann oft „Acc“."
             )
