@@ -10,30 +10,20 @@ Eine kleine App zur optimalen Ausnutzung des Freistellungsauftrags mit Rebalanci
 - Berechnung des verbleibenden ETF-Bestands, der gesamten Anschaffungskosten und des durchschnittlichen Kaufpreises
 - Schätzung der zu verkaufenden Anteile zur Nutzung des verbleibenden Freistellungsauftrags
 - Abzug der Vorabpauschalen vom steuerpflichtigen Gewinn, damit sie nicht doppelt besteuert werden
-- Abzug der Gebühr, die dein Broker beim Verkauf berechnet
-- Rechenweg des Verkaufs Schritt für Schritt, zum Vergleich mit der Abrechnung deines Brokers
+- Rechenweg des Verkaufs Schritt für Schritt, zum Vergleich mit der Abrechnung des Brokers
 - Anzeige, wie viel Steuern der vorgeschlagene Verkauf spart
 - Rebalancing Optionen mit Nutzung des verbleibenden Freistellungsauftrags
-- Übersicht, wie viel vom neuen Freistellungsauftrag die Vorabpauschale im Januar verbraucht
+- Übersicht, wie viel vom neuen Freistellungsauftrag die Vorabpauschale im Januar des Folgejahrs verbraucht
 - Beispiel mit erfundenen Fonds zum Ausprobieren
-- Kurze Erklärungen zu Freistellungsauftrag, Vorabpauschale, Teilfreistellung und FIFO für alle, die neu im Thema sind
 - Export aller Eingaben und Transaktionen in eine Datei, die sich später wieder importieren lässt
 
 ## Im Browser öffnen
 
 Die Anwendung läuft auch als Webseite: https://luihtz.github.io/Freistellungsauftrags-Rechner/
 
-Python brauchst du dafür nicht. Die Abschnitte „Voraussetzungen“ bis „Anwendung starten“ gelten nur für den Start auf deinem eigenen Rechner.
-
 - **Start:** Der Browser lädt Python und Streamlit selbst (über [stlite](https://github.com/whitphx/stlite), rund 30 MB). Das dauert etwa 10 Sekunden, beim ersten Mal je nach Verbindung länger.
-- **Deine Daten:** Die CSV wird nur in deinem Browser gelesen und nirgendwohin hochgeladen.
+- **Sicherheit der Daten:** Die CSV wird nur in deinem Browser gelesen und nirgendwohin hochgeladen.
 - **Eingaben sichern:** Beim Neuladen oder Schließen der Seite gehen sie verloren. Speichere sie vorher mit „Alle Daten exportieren“.
-
-### Webseite ändern
-
-Die Seite steht in `index.html` und lädt die Python-Dateien, die daneben liegen. Änderst du den Python-Code auf GitHub, erscheint die neue Version nach einigen Minuten von selbst. Kommt eine Datei oder ein Paket dazu, das die Anwendung braucht, trage es zusätzlich in `index.html` ein, unter `files` oder `requirements`.
-
-Zum Testen auf deinem Rechner starte im Projektordner `python -m http.server` und öffne http://localhost:8000. Ein Doppelklick auf `index.html` reicht nicht, weil der Browser die Python-Dateien dann nicht laden darf.
 
 ## Voraussetzungen
 
@@ -133,7 +123,7 @@ Die Anwendung verkauft die ältesten Kauf-Lots zuerst, bis der Freistellungsauft
 
 ### Gesparte Steuer
 
-Gesparte Steuer = genutzter Freistellungsauftrag × 26,375 %. Das sind 25 % Abgeltungsteuer und darauf 5,5 % Solidaritätszuschlag. Mit Kirchensteuer sparst du etwas mehr.
+Gesparte Steuer = genutzter Freistellungsauftrag × 26,375 %. Das sind 25 % Abgeltungsteuer und darauf 5,5 % Solidaritätszuschlag, Kirchensteuer nicht berücksichtigt.
 
 ### Vorabpauschale im Januar
 
