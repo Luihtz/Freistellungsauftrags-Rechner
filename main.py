@@ -2909,7 +2909,7 @@ def show_rebalancing(
 
 NEW_ALLOWANCE_HELP = (
     f"{FREISTELLUNGSAUFTRAG}\n\n"
-    f"Trag hier den Betrag ein, der bei deinem Broker im neuen Jahr gilt. "
+    f"Den Betrag hier eintragen, der beim Broker im neuen Jahr gilt. "
     f"Hast du mehrere Banken oder Broker, teilst du die 1.000\u00a0€ unter "
     f"ihnen auf."
 )
@@ -2927,7 +2927,7 @@ def show_january_page(trades: pd.DataFrame, settings: Settings) -> None:
     year = january_year - 1
 
     st.markdown(
-        f"Im Januar {january_year} rechnet dein Broker die Vorabpauschale "
+        f"Im Januar {january_year} rechnet der Broker die Vorabpauschale "
         f"für {year} ab. Sie verbraucht einen Teil deines neuen "
         f"Freistellungsauftrags, auch wenn du nichts verkaufst.",
         help=VORABPAUSCHALE
@@ -3108,9 +3108,9 @@ def show_settlement(
 
     if tax > 0:
         st.warning(
-            f"Dein Freistellungsauftrag reicht dafür nicht aus. Dein Broker "
+            f"Der Freistellungsauftrag reicht dafür nicht aus. Der Broker "
             f"bucht im Januar voraussichtlich {format_euro(tax)} Steuern von "
-            f"deinem Konto ab, mit Kirchensteuer etwas mehr."
+            f"deinem Konto ab, Kirchensteuer nicht mit einberechnet."
         )
 
     if missing_funds:
@@ -3136,8 +3136,8 @@ def show_settlement(
     )
 
     st.caption(
-        f"Es zählen die Anteile, die laut deiner Datei am 31.12.{year} im "
-        f"Depot sind. Für Anteile, die du vorher verkaufst, fällt keine "
+        f"Es zählen die Anteile, die laut der Datei am 31.12.{year} im "
+        f"Depot sind. Für Anteile, die vorher verkauft wurden, fällt keine "
         f"Vorabpauschale an. Für alle Fonds gilt die Teilfreistellung, die "
         f"links eingestellt ist."
     )
@@ -3154,20 +3154,20 @@ def show_welcome() -> None:
 
         st.markdown(
             "**So geht es**\n"
-            "1. Lade links die Transaktions-CSV von Trade Republic hoch. Du "
-            "erstellst sie in der App in deinem Profil unter „Kontoauszüge“ "
-            "und „Transaktionsexport“. Hast du deine Daten schon einmal "
-            "exportiert, nimm die JSON-Datei.\n"
-            "2. Wähle den Fonds und trag den aktuellen Kurs und deinen "
+            "1. Lade links die Transaktions-CSV von Trade Republic hoch. Erstellt werden "
+            "kann sie in der App im Profil unter „Kontoauszüge“ "
+            "und „Transaktionsexport“. Wurden die Daten schon einmal "
+            "in dieser App exportiert, nimm die JSON-Datei.\n"
+            "2. Wähle den Fonds und trag den aktuellen Kurs und den "
             "verbleibenden Freistellungsauftrag ein.\n"
-            "3. Lies ab, wie viele Anteile du verkaufen kannst."
+            "3. Lies ab, wie viele Anteile verkauft werden sollen."
         )
 
         # The example replaces all inputs. An export without transactions
         # can already have filled some, which must not get lost.
         if not get_remembered_inputs():
             st.write(
-                "Noch keine Datei? Das Beispiel zeigt dir den Rechner mit "
+                "Noch keine Datei? Das Beispiel zeigt den Rechner mit "
                 "erfundenen Fonds und Zahlen."
             )
             st.button("Beispiel laden", on_click=load_example)
@@ -3202,8 +3202,8 @@ def show_example_note() -> None:
     with col1:
         st.info(
             f"Das ist ein Beispiel mit erfundenen Fonds und Zahlen, Stand "
-            f"{EXAMPLE_DATE:%d.%m.%Y}. Es verschwindet, sobald du links deine "
-            f"eigene Datei lädst."
+            f"{EXAMPLE_DATE:%d.%m.%Y}. Es verschwindet, sobald links eine "
+            f"eigene Datei hochgeladen wird."
         )
 
     with col2:
@@ -3259,7 +3259,7 @@ def main() -> None:
     st.title("ETF Steuerrechner")
 
     st.write(
-        "Berechnet, wie viele Anteile du verkaufen kannst, um deinen "
+        "Berechnet, wie viele Anteile verkauft werden müssen, um den "
         "Freistellungsauftrag auszunutzen."
     )
 
