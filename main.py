@@ -1612,13 +1612,13 @@ def show_export(trades: pd.DataFrame) -> None:
 
 REMAINING_ALLOWANCE_HELP = (
     f"{FREISTELLUNGSAUFTRAG}\n\n"
-    f"Trag hier ein, wie viel davon im Jahr des Verkaufs noch übrig ist. "
-    f"Hast du in dem Jahr schon etwas verkauft, steht es auf der letzten "
-    f"Abrechnung von Trade Republic unter „Verrechnungstöpfe“ in der Spalte "
-    f"„Nachher“. Zinsen, Dividenden und eine Vorabpauschale, die später "
-    f"dazukamen, gehen davon noch ab.\n\n"
-    f"Hattest du in dem Jahr noch keine Erträge, ist es der volle Betrag, "
-    f"den du bei deinem Broker eingetragen hast."
+    f"Trag hier ein, wie viel davon im Jahr des Verkaufs noch übrig ist. Die "
+    f"App von Trade Republic zeigt diesen Rest in den Einstellungen unter "
+    f"„Steuern“ an, in der CSV steht er nicht. Verkaufst du erst im nächsten "
+    f"Jahr, nimm den vollen Betrag.\n\n"
+    f"Nach einem Verkauf steht der Rest auch auf der Abrechnung, unter "
+    f"„Verrechnungstöpfe“ in der Spalte „Nachher“. Spätere Zinsen und "
+    f"Dividenden sind dort noch nicht abgezogen."
 )
 
 CURRENT_PRICE_HELP = (
