@@ -11,7 +11,7 @@ from typing import Dict
 # \u00a0 is a space that keeps a number and its unit on the same line.
 
 WHY_SELL = (
-    "Gewinne versteuerst du erst, wenn du verkaufst. Verkaufst du jedes Jahr "
+    "Steuern werden nur auf Kapitalerträge (Gewinn) bei einem Verkauf berücksichtigt. Verkaufst du jedes Jahr "
     "nur so viele Anteile, dass der Gewinn in deinen Freistellungsauftrag "
     "passt, zahlst du darauf keine Steuern. Willst du investiert bleiben, "
     "kaufst du die Anteile danach wieder. Beim nächsten Verkauf zählt dann "
@@ -28,10 +28,10 @@ FREISTELLUNGSAUFTRAG = (
 
 VORABPAUSCHALE = (
     "Fonds werden meist jedes Jahr ein wenig besteuert, auch wenn du nichts "
-    "verkaufst. Die Vorabpauschale ist der Betrag, der dafür als Gewinn "
-    "zählt. Dein Broker rechnet sie im Januar für das Vorjahr ab. Beim "
-    "Verkauf wird sie vom Gewinn abgezogen, damit du nichts doppelt "
-    "versteuerst. Hat der Fonds im Jahr nicht an Wert gewonnen, entfällt sie."
+    "verkaufst, die sogenannte Vorabpauschale. Die Vorabpauschale geschieht "
+    "im Januar des Jahres. Die Grundlage für die Berechnung ist der Kursverlauf  "
+    "vom Fonds im Vorjahr, war sie positiv, so fällt eine Vorabpauschale an "
+    "(ca. 45€\u00a0€ / 10000\u00a0€ Steuern). "
 )
 
 TEILFREISTELLUNG = (
@@ -58,37 +58,34 @@ TERMS: Dict[str, str] = {
 
 # Info fields of the results, by the label of the result.
 RESULT_HELP: Dict[str, str] = {
-    "Verkaufswert": "So viel bringt der Verkauf, bevor die Gebühr abgeht.",
+    "Verkaufswert": "Gesamtwert des Verkaufs vor Verkaufsgebühren.",
     "Steuerlicher Gewinn": (
         "Der Teil des Gewinns, auf den Steuern anfallen. Teilfreistellung "
         "und Vorabpauschalen sind schon abgezogen. Nur dieser Betrag "
-        "verbraucht deinen Freistellungsauftrag."
+        "verbraucht den Freistellungsauftrag."
     ),
     "Gesparte Steuer": (
-        "So viel weniger behält dein Broker durch den Freistellungsauftrag "
+        "So viel weniger behält der Broker durch den Freistellungsauftrag "
         "ein. Gerechnet mit 25\u00a0% Abgeltungsteuer und darauf "
         "5,5\u00a0% Solidaritätszuschlag, ohne Kirchensteuer."
     ),
     "Ø Kaufpreis": (
-        "Durchschnitt aller Anteile, die du noch hast. Für die Steuer zählt "
-        "dagegen der Preis der ältesten Anteile, weil sie zuerst verkauft "
-        "werden."
+        "Durchschnittlicher Kaufpreis aller Anteile. "
     ),
-    "Anschaffungskosten": "So viel hast du für diese Anteile bezahlt.",
+    "Anschaffungskosten": "Summe der Einkaufspreise der Anteile. ",
     "Vorabpauschalen": (
         "Beträge, die für diese Anteile schon in früheren Jahren als "
-        "Gewinn gezählt haben. Sie werden abgezogen, damit du nichts "
-        "doppelt versteuerst."
+        "Gewinn gezählt haben. Sie werden abgezogen, da nicht doppelt besteuert wird. "
     )
 }
 
 # The lines of the calculation beside the proposed sale.
 STATEMENT_HELP = (
-    "- **Anschaffungskosten:** was du für die verkauften Anteile bezahlt "
+    "- **Anschaffungskosten:** Summe der Einkaufspreise der Anteile "
     "hast\n"
-    "- **Bruttogewinn:** was nach Kaufpreis und Gebühr übrig bleibt\n"
+    "- **Bruttogewinn:** Gewinn nach Anschaffungskosten und Gebühren\n"
     "- **Teilfreistellung:** der Teil, der bei diesem Fonds steuerfrei ist\n"
-    "- **Abzug der Vorabpauschalen:** was in früheren Jahren schon als "
-    "Gewinn gezählt hat, gekürzt um die Teilfreistellung\n"
-    "- **Steuerlicher Gewinn:** was deinen Freistellungsauftrag verbraucht"
+    "- **Abzug der Vorabpauschalen:** Anteile, die in Vorjahren mit der Vorabpauschale "
+    " besteuert wurden, werden nicht doppelt besteuert. Es ist gekürzt um die Teilfreistellung\n"
+    "- **Steuerlicher Gewinn:** was der Freistellungsauftrag verbraucht"
 )
